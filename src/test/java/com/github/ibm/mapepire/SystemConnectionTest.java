@@ -115,7 +115,7 @@ public class SystemConnectionTest {
             assertEquals("true", m_driver.m_parsedOptions.getProperty("extended metadata"));
         }
         final String trace = tracer.getRawData().toString();
-        assertTrue("Connection diagnostics should still be available", trace.contains("Using connection string"));
+        assertFalse("Daemon mode must not log the JDBC URL", trace.contains("Using connection string"));
         assertFalse("Trace must not include credentials", trace.contains("password="));
         assertFalse("Trace must not include the synthetic password", trace.contains("Synthetic"));
     }
