@@ -1,0 +1,18 @@
+version: 2
+updates:
+  # Maven dependencies and plugins declared in pom.xml
+  - package-ecosystem: "maven"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 10
+    ignore:
+      # The server targets Java 8. Jetty 10+ requires Java 11+, so stay on the 9.x line.
+      - dependency-name: "org.eclipse.jetty*"
+        update-types: ["version-update:semver-major"]
+
+  # GitHub Actions used in .github/workflows
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
