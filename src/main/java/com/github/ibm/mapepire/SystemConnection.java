@@ -397,7 +397,11 @@ public class SystemConnection {
             if (MapepireServer.isSingleMode()) {
                 getTracer().logInfo("Using connection string " + connectionString);
             }
-            m_conn = verifyReadOnlyAtDriver(DriverManager.getConnection(connectionString + ";" + jdbcPropsStr));
+            final String jdbcUrl = connectionString + ";" + jdbcPropsStr;
+            final Connection connection = connectionString.startsWith("jdbc:as400:")
+                    ? DriverManager.getConnection(jdbcUrl, getConnectionProperties())
+                    : DriverManager.getConnection(jdbcUrl);
+            m_conn = verifyReadOnlyAtDriver(connection);
             m_conn.setClientInfo(m_clientRegs.getProperties(_applicationName));
             return m_conn;
 
@@ -488,14 +492,13 @@ public class SystemConnection {
     }
 
     /**
-     * Build the host-and-credentials part of a {@code jdbc:as400:} URL. The result contains the password, so it
-     * must never be logged.
+     * Supply Toolbox credentials separately so JDBC URL delimiters in a password are preserved.
      *
-     * @return the host, followed by {@code ;user=...;password=...} when credentials are available
+     * @return JDBC credentials, or empty properties if single mode does not provide an explicit pair
      * @throws IOException
      *             if the server is in daemon mode and the user profile or password is invalid
      */
-    private String getAuthString() throws IOException {
+    private Properties getConnectionProperties() throws IOException {
         if (!MapepireServer.isSingleMode()) {
             if (StringUtils.isEmpty(m_userProfile) || m_userProfile.contains("*")) {
                 throw new IOException(INVALID_USERNAME_MESSAGE);
@@ -504,18 +507,22 @@ public class SystemConnection {
                 throw new IOException(INVALID_PASSWORD_MESSAGE);
             }
         }
-        if (MapepireServer.isSingleMode() && (null == m_userProfile || null == m_password)) {
-            return getHost();
-        } else {
-            return String.format("%s;user=%s;password=%s", getHost(), m_userProfile, new String(m_password));
+        final Properties properties = new Properties();
+        if (null != m_userProfile && null != m_password) {
+            properties.setProperty("user", m_userProfile);
+            properties.setProperty("password", new String(m_password));
         }
+        return properties;
     }
 
-    private String getConnectionString() throws IOException {
+    /**
+     * @return the native or Toolbox JDBC URL without embedded credentials
+     */
+    private String getConnectionString() {
         if (isRunningOnIBMi() && MapepireServer.isSingleMode() && (ConnectionMethod.CLI == m_lastUsedConnectionMethod)) {
             return Boolean.getBoolean(PROP_RESTRICTED_LOCAL_CONNECTION) ? "jdbc:default:connection" : "jdbc:db2:*LOCAL";
         }
-        return "jdbc:as400:" + getAuthString();
+        return "jdbc:as400:" + getHost();
     }
 
     private boolean isUsingKerberos() {
