@@ -12,7 +12,7 @@ jobs:
     environment: OSSBUILD
 
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v7
       name: Check out
 
     - name: Override DNS for Sonatype repo
