@@ -3,8 +3,11 @@ package com.github.ibm.mapepire;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
+import java.io.IOException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.sql.Connection;
@@ -16,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Properties;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Logger;
 
 import org.junit.After;
@@ -120,6 +124,27 @@ public class SystemConnectionTest {
         assertFalse("Trace must not include the synthetic password", trace.contains("Synthetic"));
     }
 
+    /**
+     * Verifies that rejecting a credential option preserves the original open JDBC connection.
+     *
+     * @throws SQLException if the initial connection cannot be opened or retrieved
+     * @throws IOException if the server connection cannot be created
+     */
+    @Test
+    public void rejectedCredentialOptionLeavesConnectionOpen() throws IOException, SQLException {
+        m_connection = new SystemConnection("test-client", "127.0.0.1", "localhost", "TESTUSER", m_password.toCharArray(), Tracer.getNew());
+        final Connection connection = m_connection.reconnect(ConnectionMethod.TCP, JDBC_OPTIONS, "credential regression");
+
+        for (final String option : new String[] { " UsEr ", " PaSsWoRd " }) {
+            final SQLException exception = assertThrows(SQLException.class,
+                    () -> m_connection.reconnect(ConnectionMethod.TCP, JDBC_OPTIONS + ";" + option + "=ignored", "credential regression"));
+
+            assertEquals("42505", exception.getSQLState());
+            assertFalse("A rejected reconnect must leave the JDBC connection open", connection.isClosed());
+            assertSame("The original JDBC connection must remain available", connection, m_connection.getJdbcConnection());
+        }
+    }
+
     private static final class RecordingDriver implements Driver {
         private String m_url;
         private Properties m_credentials;
@@ -144,14 +169,18 @@ public class SystemConnectionTest {
                     m_parsedOptions.setProperty(property.name, property.value);
                 }
             }
+            final AtomicBoolean closed = new AtomicBoolean();
             return (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(), new Class<?>[] { Connection.class },
                     (final Object _proxy, final Method _method, final Object[] _args) -> {
                         switch (_method.getName()) {
                             case "isClosed":
+                                return closed.get();
                             case "isReadOnly":
                                 return Boolean.FALSE;
-                            case "setClientInfo":
                             case "close":
+                                closed.set(true);
+                                return null;
+                            case "setClientInfo":
                                 return null;
                             default:
                                 throw new UnsupportedOperationException(_method.getName());
