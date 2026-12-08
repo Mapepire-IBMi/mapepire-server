@@ -16,8 +16,8 @@ import java.util.WeakHashMap;
 /**
  * Decides whether a SQL statement is a basic query: a query statement that only reads schemas, tables,
  * columns, variables, allow-listed built-in functions, allow-listed schema-qualified functions, and
- * allow-listed views, or a statement that calls an allow-listed procedure. Statements are analyzed with
- * {@code QSYS2.PARSE_STATEMENT}, and the verdict for each statement text is cached.
+ * allow-listed views. Statements are analyzed with {@code QSYS2.PARSE_STATEMENT}, and the verdict for each
+ * statement text is cached. No procedure may be called.
  *
  * <p>
  * The schema-qualified allow lists were built from the IBM i Services list at
@@ -334,16 +334,39 @@ public class BasicQueryVerifier {
             { "SYSTOOLS", "PRINTER_FILE_INFO" },                          // Authorization needed: SYSTOOLS: depends on the interfaces its SQL source uses (IBM docs give no fixed list)
             { "SYSTOOLS", "PROBLEM_INFO" },                               // Authorization needed: SYSTOOLS: depends on the interfaces its SQL source uses (IBM docs give no fixed list)
         });
-
-    // Schema-qualified procedures allowed in a basic query, keyed by schema name. These are the read-only
-    // catalog metadata procedures used by database drivers.
-    private static final Map<String, Set<String>> s_qualifiedProceduresAllowedInBasicQuery = convertString2dArrayToMapOfSets(new String[][] {
-            // TODO: GENERATE_SQL and GENERATE_SQL_OBJECTS write the generated DDL to a source file member or IFS stream
-            // file chosen by the caller, clearing it first by default. Disabled until we decide whether to allow them.
-            // { "QSYS2", "GENERATE_SQL" },                               // Authorization needed: *EXECUTE on the output library plus *OBJOPR and *ADD (more to replace) on the source file, or *X and *W/*WX for an IFS stream file; per-object-type authority to read each object
-            // { "QSYS2", "GENERATE_SQL_OBJECTS" },                       // Authorization needed: *EXECUTE on the output library plus *OBJOPR and *ADD (more to replace) on the source file, or *X and *W/*WX for an IFS stream file; per-object-type authority to read each object
-        });
     //@formatter:on
+
+    // TODO: Consider allowing calls to QSYS2.GENERATE_SQL and QSYS2.GENERATE_SQL_OBJECTS, but only in a fixed
+    // format that is matched as text before the statement is analyzed with QSYS2.PARSE_STATEMENT:
+    //
+    //   CALL QSYS2.GENERATE_SQL(DATABASE_OBJECT_NAME => '<name>', DATABASE_OBJECT_LIBRARY_NAME => '<name>',
+    //                           DATABASE_OBJECT_TYPE => '<type>' <options>)
+    //   CALL QSYS2.GENERATE_SQL_OBJECTS(SYSTEM_TABLE_NAME => '<name>', SYSTEM_TABLE_SCHEMA => '<name>' <options>)
+    //
+    // Each <name> and <type> matches [^',]+ inside its quotes. <options> is zero or more parameters, each preceded
+    // by a comma, that match \s*[A-Z_]+_OPTION\s*=>\s*'[^',]*'. Whitespace between tokens is ignored, keywords
+    // and parameter names are matched without regard to case, and parameters must appear in the order shown. As
+    // Java regular expressions (compiled with Pattern.CASE_INSENSITIVE, and matched with Matcher.matches()):
+    //
+    //   \s*CALL\s+QSYS2\s*\.\s*GENERATE_SQL\s*\(\s*DATABASE_OBJECT_NAME\s*=>\s*'[^',]+'
+    //     \s*,\s*DATABASE_OBJECT_LIBRARY_NAME\s*=>\s*'[^',]+'\s*,\s*DATABASE_OBJECT_TYPE\s*=>\s*'[^',]+'
+    //     (?:\s*,\s*[A-Z_]+_OPTION\s*=>\s*'[^',]*')*\s*\)\s*
+    //
+    //   \s*CALL\s+QSYS2\s*\.\s*GENERATE_SQL_OBJECTS\s*\(\s*SYSTEM_TABLE_NAME\s*=>\s*'[^',]+'
+    //     \s*,\s*SYSTEM_TABLE_SCHEMA\s*=>\s*'[^',]+'(?:\s*,\s*[A-Z_]+_OPTION\s*=>\s*'[^',]*')*\s*\)\s*
+    //
+    // (each written as one line, without the line breaks shown here). Why this format is safe:
+    //  - Values are string literals with no quote, so they cannot end the literal early. Nothing but literals can
+    //    appear, so no expression, function, subquery, comment, or second statement can be hidden in the call,
+    //    and PARSE_STATEMENT is not needed for a matching call.
+    //  - The output location parameters (DATABASE_SOURCE_FILE_NAME, SOURCE_STREAM_FILE, and the others) do not
+    //    end in _OPTION, so they cannot be given. The generated DDL always goes to the default output in QTEMP
+    //    (Q_GENSQL or Q_GENSQOBJ), which may be cleared first (REPLACE_OPTION defaults to 1).
+    //  - Authorization needed: per-object-type authority to each object (and, for GENERATE_SQL_OBJECTS, to read
+    //    the input table), plus the authority to write the default output member.
+    // Blocker: a basic query only connection is opened with the JDBC property "access=read only", which makes the
+    // driver reject every CALL. Allowing these calls also requires "access=read call", and a replacement for the
+    // CALL-based probe in SystemConnection.verifyReadOnlyAtDriver, which expects every CALL to fail.
 
     private final WeakHashMap<String, Boolean> m_knownWhetherBasicQuerySql = new WeakHashMap<String, Boolean>();
 
@@ -435,28 +458,8 @@ public class BasicQueryVerifier {
     }
 
     /**
-     * Returns whether the given procedure may be used in a basic query, that is, whether it is a
-     * schema-qualified procedure on the qualified-procedure allow list. Names are matched exactly, for the
-     * reason given on {@link #isFunctionAllowListed(String, String)}.
-     *
-     * @param _name
-     *            the procedure name reported by QSYS2.PARSE_STATEMENT
-     * @param _schema
-     *            the procedure schema reported by QSYS2.PARSE_STATEMENT, or {@code null} if unqualified
-     * @return {@code true} if the procedure may be used in a basic query
-     */
-    private static boolean isProcedureAllowListed(final String _name, final String _schema) {
-        if (null == _schema || null == _name) {
-            return false;
-        }
-        final Set<String> procedures = s_qualifiedProceduresAllowedInBasicQuery.get(_schema.trim());
-        return null != procedures && procedures.contains(_name.trim());
-    }
-
-    /**
      * Verify that the given SQL is a basic query. A basic query is a query statement that only reads schemas,
-     * tables, columns, variables, allow-listed functions, and allow-listed views, or a statement that calls an
-     * allow-listed procedure.
+     * tables, columns, variables, allow-listed functions, and allow-listed views.
      *
      * @param _conn
      *            the open JDBC connection used to run {@code QSYS2.PARSE_STATEMENT}
@@ -489,19 +492,14 @@ public class BasicQueryVerifier {
                     final boolean isData = "SCHEMA".equals(nameType) || "TABLE".equals(nameType) || "COLUMN".equals(nameType) || "VARIABLE".equals(nameType);
                     final boolean isFunction = "FUNCTION".equals(nameType);
                     final boolean isView = "VIEW".equals(nameType);
-                    final boolean isProcedure = "PROC".equals(nameType);
 
                     final boolean isOk;
                     if (isFunction) {
                         isOk = isStatementQuery && isFunctionAllowListed(name, schema);
                     } else if (isView) {
                         isOk = isStatementQuery && isUsageQuery && isViewAllowListed(name, schema);
-                    } else if (isProcedure) {
-                        // A procedure is only referenced by a CALL statement, which is not a query, so the
-                        // statement and usage types are not checked here. Every other row of the statement, such
-                        // as a column or function in an argument, must still pass its own check.
-                        isOk = isProcedureAllowListed(name, schema);
                     } else {
+                        // Any other name type fails, including a procedure: no procedure may be called
                         isOk = isStatementQuery && isUsageQuery && isData;
                     }
                     if (!isOk) {
