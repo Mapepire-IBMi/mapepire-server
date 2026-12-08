@@ -504,11 +504,15 @@ public class BasicQueryVerifier {
                     } else {
                         isOk = isStatementQuery && isUsageQuery && isData;
                     }
-                    m_knownWhetherBasicQuerySql.put(_sql, Boolean.valueOf(isOk));
                     if (!isOk) {
+                        // One failing row is enough to reject the statement, so the verdict is final
+                        m_knownWhetherBasicQuerySql.put(_sql, Boolean.FALSE);
                         throw new SQLException(SystemConnection.BASIC_QUERY_ONLY_MESSAGE, SystemConnection.SQLSTATE_NOT_AUTHORIZED, SystemConnection.BASIC_QUERY_ONLY_VENDOR_CODE);
                     }
                 }
+                // Only cache an allowed verdict once every row has been checked. Caching it row by row would leave
+                // the statement marked as allowed if reading a later row failed.
+                m_knownWhetherBasicQuerySql.put(_sql, Boolean.TRUE);
             }
         }
     }
