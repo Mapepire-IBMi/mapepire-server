@@ -23,6 +23,7 @@ import com.github.theprez.jcmdutils.StringUtils;
 import com.ibm.as400.access.AS400;
 import com.ibm.as400.access.AS400JDBCConnection;
 import com.ibm.as400.access.AS400JDBCDriver;
+import com.ibm.as400.access.SecureAS400;
 
 public class SystemConnection {
     // System property names
@@ -42,6 +43,11 @@ public class SystemConnection {
     private static final int BASIC_QUERY_ONLY_VENDOR_CODE = -99999;
 
     private static final String READ_ONLY_JDBC_PROPERTY = "access=read only";
+    private static final String CREDENTIAL_PROPERTY_MESSAGE = "JDBC property not allowed; credentials come from the authenticated connection: ";
+
+    // JDBC properties that would set the connection's identity. A client must not supply these, or it could connect
+    // as a different user profile from the one the auth rules were checked against.
+    private static final Set<String> s_credentialJdbcProperties = Collections.unmodifiableSet(new HashSet<String>(Arrays.asList("user", "password")));
 
     // Built-in functions from "Chapter 4. Built-in functions" of the Db2 for i SQL Reference, IBM i 7.3
     //@formatter:off
@@ -99,6 +105,7 @@ public class SystemConnection {
     }
 
     private Connection m_conn;
+    private AS400 m_localIBMi;
     private ConnectionMethod m_lastUsedConnectionMethod = ConnectionMethod.CLI;
     private String m_lastUsedJdbcProps = "";
     /**
@@ -239,7 +246,13 @@ public class SystemConnection {
         if (connection instanceof AS400JDBCConnection) {
             return ((AS400JDBCConnection) connection).getSystem();
         }
-        return null;
+
+        if(m_localIBMi == null && isRunningOnIBMi()) {
+            final boolean secure = m_lastUsedJdbcProps.contains("secure=true");
+            m_localIBMi = secure ? new SecureAS400() : new AS400();
+        }
+
+        return m_localIBMi;
     }
 
     /**
@@ -292,6 +305,15 @@ public class SystemConnection {
             }
             m_conn = null;
         }
+
+        if(m_localIBMi != null) {
+            try {
+                m_localIBMi.disconnectAllServices();
+            } catch (final Exception _e) {
+                getTracer().logErr(_e);
+            }
+            m_localIBMi = null;
+        }
     }
 
     /**
@@ -307,9 +329,12 @@ public class SystemConnection {
      *            the client application name for the special registers, or empty to keep the previous one
      * @return the new JDBC connection
      * @throws SQLException
-     *             if the connection is refused by an auth rule, or cannot be opened
+     *             if the client's JDBC properties try to set credentials, if the connection is refused by an auth
+     *             rule, or if it cannot be opened
      */
     public synchronized Connection reconnect(final ConnectionMethod _connectionMethod, final String _jdbcProps, final String _applicationName) throws SQLException {
+        // Checked before close() so that a rejected request leaves the current connection in place
+        throwIfCredentialPropertySupplied(_jdbcProps);
         close();
         if (StringUtils.isNonEmpty(_applicationName)) {
             m_applicationName = _applicationName;
@@ -450,6 +475,30 @@ public class SystemConnection {
             }
         }
         return false;
+    }
+
+    /**
+     * Refuse client-supplied JDBC properties that would set the connection's user profile or password. The
+     * credentials must always be the ones the client authenticated with, because those are what the auth rules
+     * were checked against. Property names are matched case-insensitively and with surrounding whitespace
+     * ignored, the same way the JDBC driver interprets them. The property's value is never included in the
+     * exception message.
+     *
+     * @param _jdbcProps
+     *            the semicolon-separated JDBC properties supplied by the client, or {@code null}
+     * @throws SQLException
+     *             if any property in the string is a credential property
+     */
+    private static void throwIfCredentialPropertySupplied(final String _jdbcProps) throws SQLException {
+        if (StringUtils.isEmpty(_jdbcProps)) {
+            return;
+        }
+        for (final String pair : _jdbcProps.split(";")) {
+            final String name = pair.split("=", 2)[0].trim().toLowerCase(Locale.ROOT);
+            if (s_credentialJdbcProperties.contains(name)) {
+                throw new SQLException(CREDENTIAL_PROPERTY_MESSAGE + name, SQLSTATE_NOT_AUTHORIZED);
+            }
+        }
     }
 
     /**

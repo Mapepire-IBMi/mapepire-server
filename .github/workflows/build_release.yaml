@@ -12,7 +12,7 @@ jobs:
     environment: OSSBUILD
 
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v7
       name: Check out
 
     - name: Override DNS for Sonatype repo
@@ -27,7 +27,7 @@ jobs:
         cat $GITHUB_ENV
 
     - name: Set up JDK 8
-      uses: actions/setup-java@v4
+      uses: actions/setup-java@v6
       with:
         java-version: '8'
         distribution: 'temurin'
@@ -74,7 +74,7 @@ jobs:
         popd
 
     - name: Create the tag and release
-      uses: softprops/action-gh-release@v1
+      uses: softprops/action-gh-release@v2
       with:
         tag_name: v${{ env.project_version }}
         name: v${{ env.project_version }}
