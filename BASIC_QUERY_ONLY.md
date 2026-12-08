@@ -88,6 +88,12 @@ views in your own libraries, are rejected. To read that data, query the underlyi
 
 No procedures are currently allowed, so every `CALL` statement is rejected.
 
+### Setting the default schema
+
+You can run `SET SCHEMA` to change the default schema, for example `SET SCHEMA MYLIB`,
+`SET SCHEMA = MYLIB` or `SET SCHEMA 'MYLIB'`. The operand must be a single name or string constant.
+`SET CURRENT SCHEMA` and every other `SET` statement are rejected.
+
 ## Your authority still applies
 
 Basic query only mode only narrows what you can run. It never gives you more authority. Every table,
@@ -131,6 +137,8 @@ If Db2 cannot parse the statement at all, you receive Db2's own syntax error ins
 | `SELECT QSYS2.QCMDEXC('DLTLIB MYLIB') FROM SYSIBM.SYSDUMMY1` | Rejected | Runs a command |
 | `UPDATE MYLIB.CUSTOMERS SET CITY = 'X'` | Rejected | Not a query |
 | `CALL MYLIB.MYPROC()` | Rejected | No procedures are allowed |
+| `SET SCHEMA MYLIB` | Allowed | Sets the default schema |
+| `COMMIT` | Rejected | Not a query |
 
 ## A second line of defence
 

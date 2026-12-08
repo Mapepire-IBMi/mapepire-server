@@ -12,6 +12,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.regex.Pattern;
 
 /**
  * Decides whether a SQL statement is a basic query: a query statement that only reads schemas, tables,
@@ -375,6 +376,19 @@ public class BasicQueryVerifier {
     // mapepire.bqo.disablebuiltins while the server is running does not affect statements already cached.
     private static final Map<String, Boolean> s_knownWhetherBasicQuerySql = Collections.synchronizedMap(new WeakHashMap<String, Boolean>());
 
+    // A SET SCHEMA statement whose operand is a single ordinary identifier, delimited identifier, or string
+    // constant. The operand cannot contain an expression, a function, a subquery, a comment, or a second
+    // statement: a delimited identifier or string constant can only contain its own quote character doubled, so
+    // it cannot end early. A statement that matches is allowed without QSYS2.PARSE_STATEMENT, which reports no
+    // names for it.
+    // Db2 for i accepts other forms of this statement that are deliberately not matched, so they fall through to
+    // PARSE_STATEMENT and are rejected: SET CURRENT SCHEMA (a synonym), a host variable (?) or the two-word
+    // special register CURRENT USER as the operand, a trailing semicolon, and comments. The single-word operands
+    // USER, SESSION_USER, SYSTEM_USER, CURRENT_USER, and DEFAULT do match, but only because they look like
+    // ordinary identifiers. TODO: Consider matching SET CURRENT SCHEMA too; it is equally safe, but was left out
+    // to keep the pattern minimal.
+    private static final Pattern s_setSchemaPattern = Pattern.compile("\\s*SET\\s+SCHEMA(?:\\s*=\\s*|\\s+)(?:[A-Z_#@$][A-Z0-9_#@$]*|\"(?:[^\"]|\"\")+\"|'(?:[^']|'')+')\\s*", Pattern.CASE_INSENSITIVE);
+
     /**
      * Build an unmodifiable schema-to-object-names allow list from pairs of names.
      *
@@ -464,7 +478,9 @@ public class BasicQueryVerifier {
 
     /**
      * Verify that the given SQL is a basic query. A basic query is a query statement that only reads schemas,
-     * tables, columns, variables, allow-listed functions, and allow-listed views.
+     * tables, columns, variables, allow-listed functions, and allow-listed views. A {@code SET SCHEMA} statement
+     * with a single name or string constant as its operand is also allowed. A statement for which
+     * {@code QSYS2.PARSE_STATEMENT} reports nothing is rejected, because nothing about it could be checked.
      *
      * @param _conn
      *            the open JDBC connection used to run {@code QSYS2.PARSE_STATEMENT}
@@ -474,6 +490,9 @@ public class BasicQueryVerifier {
      *             if the statement is not a basic query, or the statement cannot be parsed
      */
     public void verify(final Connection _conn, final String _sql) throws SQLException {
+        if (null != _sql && s_setSchemaPattern.matcher(_sql).matches()) {
+            return;
+        }
         final Boolean b = s_knownWhetherBasicQuerySql.get(_sql);
         if (null != b) {
             if (b.booleanValue()) {
@@ -485,7 +504,9 @@ public class BasicQueryVerifier {
         try (final PreparedStatement s = _conn.prepareStatement("SELECT NAME_TYPE,SCHEMA,NAME,USAGE_TYPE, SQL_STATEMENT_TYPE FROM TABLE(QSYS2.PARSE_STATEMENT(?))")) {
             s.setString(1, _sql);
             try (final ResultSet rs = s.executeQuery()) {
+                boolean hasRows = false;
                 while (rs.next()) {
+                    hasRows = true;
                     final String nameType = rs.getString(1);
                     final String schema = rs.getString(2);
                     final String name = rs.getString(3);
@@ -512,6 +533,12 @@ public class BasicQueryVerifier {
                         s_knownWhetherBasicQuerySql.put(_sql, Boolean.FALSE);
                         throw new SQLException(SystemConnection.BASIC_QUERY_ONLY_MESSAGE, SystemConnection.SQLSTATE_NOT_AUTHORIZED, SystemConnection.BASIC_QUERY_ONLY_VENDOR_CODE);
                     }
+                }
+                if (!hasRows) {
+                    // PARSE_STATEMENT reports nothing for a statement that names no objects (such as COMMIT) or
+                    // that it cannot parse, so there is no evidence that the statement is a query
+                    s_knownWhetherBasicQuerySql.put(_sql, Boolean.FALSE);
+                    throw new SQLException(SystemConnection.BASIC_QUERY_ONLY_MESSAGE, SystemConnection.SQLSTATE_NOT_AUTHORIZED, SystemConnection.BASIC_QUERY_ONLY_VENDOR_CODE);
                 }
                 // Only cache an allowed verdict once every row has been checked. Caching it row by row would leave
                 // the statement marked as allowed if reading a later row failed.
