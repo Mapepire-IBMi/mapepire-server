@@ -124,7 +124,7 @@ public class BasicQueryVerifier {
     private static final Map<String, Set<String>> s_qualifiedFunctionsAllowedInBasicQuery = convertString2dArrayToMapOfSets(new String[][] {
             { "QSYS2", "ACTIVATION_GROUP_INFO" },                         // Authorization needed: None for the caller's own jobs; else *JOBCTL
             { "QSYS2", "ACTIVE_DB_CONNECTIONS" },                         // Authorization needed: None for the caller's own jobs; else *JOBCTL, QIBM_DB_SQLADM or QIBM_DB_SYSMON
-            { "QSYS2", "ACTIVE_JOB_INFO" },
+            { "QSYS2", "ACTIVE_JOB_INFO" },                               // Authorization needed: None for own jobs; *JOBCTL for QTEMP and full detail; QIBM_DB_SQLADM or QIBM_DB_SYSMON for SQL columns
             { "QSYS2", "CERTIFICATE_INFO" },                              // Authorization needed: *ALLOBJ and *SECADM, plus the certificate store password
             { "QSYS2", "COMPARE_IFS" },                                   // Authorization needed: *X on the start path, *RX and *OBJMGT on directories, *OBJMGT on objects; *ALLOBJ or *AUDIT for audit attributes
             { "QSYS2", "DATA_AREA_INFO" },                                // Authorization needed: *EXECUTE on the library and *USE on the data area
@@ -136,7 +136,7 @@ public class BasicQueryVerifier {
             { "QSYS2", "DNS_LOOKUP" },                                    // Authorization needed: None, unless HOSTALIASES is set: then *X on the path and *R on the aliases file
             { "QSYS2", "DNS_LOOKUP_IP" },                                 // Authorization needed: None
             { "QSYS2", "EKM_INFO" },                                      // Authorization needed: *X on each directory in the path and *R on the stream file
-            { "QSYS2", "GET_JOB_INFO" },
+            { "QSYS2", "GET_JOB_INFO" },                                  // Authorization needed: None for the caller's own jobs; else *JOBCTL, QIBM_DB_SQLADM or QIBM_DB_SYSMON
             { "QSYS2", "HARDWARE_RESOURCE_INFO" },                        // Authorization needed: None
             { "QSYS2", "HISTORY_LOG_INFO" },                              // Authorization needed: None
             { "QSYS2", "IFS_JOB_INFO" },                                  // Authorization needed: None for the caller's own jobs; else *JOBCTL
@@ -147,7 +147,7 @@ public class BasicQueryVerifier {
             { "QSYS2", "IFS_READ" },                                      // Authorization needed: *X on each directory in the path and *R on the stream file (*RWX for a *SAVF under QSYS.LIB)
             { "QSYS2", "IFS_READ_BINARY" },                               // Authorization needed: *X on each directory in the path and *R on the stream file (*RWX for a *SAVF under QSYS.LIB)
             { "QSYS2", "IFS_READ_UTF8" },                                 // Authorization needed: *X on each directory in the path and *R on the stream file (*RWX for a *SAVF under QSYS.LIB)
-            { "QSYS2", "JOBLOG_INFO" },
+            { "QSYS2", "JOBLOG_INFO" },                                   // Authorization needed: None for own jobs, else *JOBCTL; a job running with *ALLOBJ also needs *ALLOBJ or QIBM_ACCESS_ALLOBJ_JOBLOG
             { "QSYS2", "JOB_INFO" },                                      // Authorization needed: None
             { "QSYS2", "JOB_LOCK_INFO" },                                 // Authorization needed: None for the caller's own jobs; else *JOBCTL
             { "QSYS2", "JVM_INFO" },                                      // Authorization needed: None for the job name columns and PROCESS_ID; *JOBCTL for the rest
@@ -156,10 +156,10 @@ public class BasicQueryVerifier {
             { "QSYS2", "MEMORY_POOL" },                                   // Authorization needed: None
             { "QSYS2", "MESSAGE_QUEUE_INFO" },                            // Authorization needed: *EXECUTE on the library and *USE on the message queue
             { "QSYS2", "OBJECT_PRIVILEGES" },                             // Authorization needed: Full list with *OBJMGT, *AUTLMGT (for *AUTL), ownership or QIBM_DB_SECADM; else the caller's own entry only
-            { "QSYS2", "OBJECT_STATISTICS" },
+            { "QSYS2", "OBJECT_STATISTICS" },                             // Authorization needed: *EXECUTE on the library; *OBJOPR for full detail (plus *READ for *PGM/*SRVPGM); some types differ
             { "QSYS2", "OPEN_FILES" },                                    // Authorization needed: None for the caller's own jobs; else *JOBCTL
             { "QSYS2", "OUTPUT_QUEUE_ENTRIES" },                          // Authorization needed: *EXECUTE on the output queue library plus *READ on the queue, or *SPLCTL, or *JOBCTL with OPRCTL(*YES)
-            { "QSYS2", "PARSE_STATEMENT" },
+            { "QSYS2", "PARSE_STATEMENT" },                               // Authorization needed: None
             { "QSYS2", "PRESTART_JOB_STATISTICS" },                       // Authorization needed: *EXECUTE on the prestart job program library; *USE on the ASP device description if the subsystem has an ASP group
             { "QSYS2", "PROGRAM_RESOLVED_ACTIVATIONS" },                  // Authorization needed: *EXECUTE on the library and *READ on the program and each service program it activates
             { "QSYS2", "PROGRAM_RESOLVED_IMPORTS" },                      // Authorization needed: *EXECUTE on the library and *READ on the program and each exporting service program
@@ -295,18 +295,18 @@ public class BasicQueryVerifier {
             { "QSYS2", "SOFTWARE_PRODUCT_INFO" },                         // Authorization needed: None
             { "QSYS2", "SUBSYSTEM_INFO" },                                // Authorization needed: *EXECUTE on the subsystem description library and *USE on the subsystem description
             { "QSYS2", "SUBSYSTEM_POOL_INFO" },                           // Authorization needed: *EXECUTE on the subsystem description library and *USE on the subsystem description
-            { "QSYS2", "SYSCOLUMNS" },
+            { "QSYS2", "SYSCOLUMNS" },                                    // Authorization needed: Not stated (IBM docs page has no Authorization section)
             { "QSYS2", "SYSDISKSTAT" },                                   // Authorization needed: None
             { "QSYS2", "SYSLIMITS" },                                     // Authorization needed: Job rows: own jobs, *JOBCTL, QIBM_DB_SQLADM or QIBM_DB_SYSMON; object rows: *OBJOPR and *READ on the object
             { "QSYS2", "SYSLIMITS_BASIC" },                               // Authorization needed: None
-            { "QSYS2", "SYSROUTINES" },
-            { "QSYS2", "SYSSCHEMAS" },
-            { "QSYS2", "SYSTABLES" },
+            { "QSYS2", "SYSROUTINES" },                                   // Authorization needed: Not stated (IBM docs page has no Authorization section)
+            { "QSYS2", "SYSSCHEMAS" },                                    // Authorization needed: Some authority to the schema, or QIBM_LIST_ALL_OBJS_SQL function usage
+            { "QSYS2", "SYSTABLES" },                                     // Authorization needed: Not stated (IBM docs page has no Authorization section)
             { "QSYS2", "SYSTEM_STATUS_INFO" },                            // Authorization needed: *USE on QSYS/QPMLPMGT for partition columns; *JOBCTL plus *USE on QSYS/QWTCTJBS for job structures; *JOBCTL for SMAPP columns
             { "QSYS2", "SYSTEM_STATUS_INFO_BASIC" },                      // Authorization needed: *USE on QSYS/QPMLPMGT for partition columns; *JOBCTL plus *USE on QSYS/QWTCTJBS for job structures
             { "QSYS2", "SYSTEM_VALUE_INFO" },                             // Authorization needed: None; *ALLOBJ or *AUDIT for QAUD* values; *IOSYSCFG or QIBM_IOSYSCFG_VIEW function usage for QCFGMSGQ and QSSL* values
             { "QSYS2", "SYSTMPSTG" },                                     // Authorization needed: None
-            { "QSYS2", "SYSVIEWS" },
+            { "QSYS2", "SYSVIEWS" },                                      // Authorization needed: Not stated (IBM docs page has no Authorization section)
             { "QSYS2", "TAPE_CARTRIDGE_INFO" },                           // Authorization needed: *IOSYSCFG or QIBM_IOSYSCFG_VIEW function usage; rows only for device descriptions with *USE
             { "QSYS2", "TCPIP_INFO" },                                    // Authorization needed: None (IBM i 7.5 docs)
             { "QSYS2", "TELNET_SERVER_ATTRIBUTES" },                      // Authorization needed: *IOSYSCFG or QIBM_IOSYSCFG_VIEW function usage
