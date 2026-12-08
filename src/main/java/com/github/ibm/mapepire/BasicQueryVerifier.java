@@ -65,7 +65,7 @@ import java.util.WeakHashMap;
  * SYSTOOLS.PING, and the SYSTOOLS PTF and CVE currency services, which fetch data from IBM.
  * </p>
  * <p>
- * An instance is not thread-safe; each {@link SystemConnection} owns its own.
+ * The cache of verdicts is shared by all connections and is thread-safe, so instances may be used from any thread.
  * </p>
  */
 public class BasicQueryVerifier {
@@ -368,7 +368,12 @@ public class BasicQueryVerifier {
     // driver reject every CALL. Allowing these calls also requires "access=read call", and a replacement for the
     // CALL-based probe in SystemConnection.verifyReadOnlyAtDriver, which expects every CALL to fail.
 
-    private final WeakHashMap<String, Boolean> m_knownWhetherBasicQuerySql = new WeakHashMap<String, Boolean>();
+    // Verdicts for statement texts, shared by every connection. A verdict depends only on the statement text, the
+    // allow lists, and the mapepire.bqo.disablebuiltins property, never on the connection that checked it. The map
+    // is synchronized because connections run on separate threads. Because its keys are weak, an entry can be
+    // dropped once nothing else refers to the statement string. A verdict lasts until then, so changing
+    // mapepire.bqo.disablebuiltins while the server is running does not affect statements already cached.
+    private static final Map<String, Boolean> s_knownWhetherBasicQuerySql = Collections.synchronizedMap(new WeakHashMap<String, Boolean>());
 
     /**
      * Build an unmodifiable schema-to-object-names allow list from pairs of names.
@@ -469,7 +474,7 @@ public class BasicQueryVerifier {
      *             if the statement is not a basic query, or the statement cannot be parsed
      */
     public void verify(final Connection _conn, final String _sql) throws SQLException {
-        final Boolean b = m_knownWhetherBasicQuerySql.get(_sql);
+        final Boolean b = s_knownWhetherBasicQuerySql.get(_sql);
         if (null != b) {
             if (b.booleanValue()) {
                 return;
@@ -504,13 +509,13 @@ public class BasicQueryVerifier {
                     }
                     if (!isOk) {
                         // One failing row is enough to reject the statement, so the verdict is final
-                        m_knownWhetherBasicQuerySql.put(_sql, Boolean.FALSE);
+                        s_knownWhetherBasicQuerySql.put(_sql, Boolean.FALSE);
                         throw new SQLException(SystemConnection.BASIC_QUERY_ONLY_MESSAGE, SystemConnection.SQLSTATE_NOT_AUTHORIZED, SystemConnection.BASIC_QUERY_ONLY_VENDOR_CODE);
                     }
                 }
                 // Only cache an allowed verdict once every row has been checked. Caching it row by row would leave
                 // the statement marked as allowed if reading a later row failed.
-                m_knownWhetherBasicQuerySql.put(_sql, Boolean.TRUE);
+                s_knownWhetherBasicQuerySql.put(_sql, Boolean.TRUE);
             }
         }
     }
