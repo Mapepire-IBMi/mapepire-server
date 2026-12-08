@@ -15,10 +15,58 @@ import java.util.WeakHashMap;
 
 /**
  * Decides whether a SQL statement is a basic query: a query statement that only reads schemas, tables,
- * columns, variables, allow-listed built-in functions, and allow-listed schema-qualified functions. Statements are analyzed with
+ * columns, variables, allow-listed built-in functions, allow-listed schema-qualified functions, and
+ * allow-listed views, or a statement that calls an allow-listed procedure. Statements are analyzed with
  * {@code QSYS2.PARSE_STATEMENT}, and the verdict for each statement text is cached.
  *
+ * <p>
+ * The schema-qualified allow lists were built from the IBM i Services list at
+ * https://www.ibm.com/support/pages/node/1119123. A service is allow-listed only if it does not change system
+ * data or system state. The following services on that list were deliberately left out of every allow list:
+ * </p>
+ * <ul>
+ * <li>They create, change, or delete objects or data: QSYS2.ADD_USER_INDEX_ENTRY, QSYS2.ADD_USER_INDEX_ENTRY_BINARY,
+ * QSYS2.CHANGE_USER_SPACE, QSYS2.CHANGE_USER_SPACE_BINARY, QSYS2.CHANGE_USER_SPACE_ATTRIBUTES, QSYS2.CLEAR_DATA_QUEUE,
+ * QSYS2.CREATE_USER_INDEX, QSYS2.CREATE_USER_SPACE, QSYS2.IFS_WRITE, QSYS2.IFS_WRITE_BINARY, QSYS2.IFS_WRITE_UTF8,
+ * QSYS2.MANAGE_AUDIT_JOURNAL_DATA_MART, QSYS2.ASSOCIATE_JOURNAL_RECEIVER, SYSPROC.SET_COLUMN_ATTRIBUTE,
+ * SYSTOOLS.GENERATE_PDF, SYSTOOLS.GENERATE_SPREADSHEET, SYSTOOLS.IFS_RENAME, SYSTOOLS.IFS_UNLINK,
+ * SYSTOOLS.DELETE_OLD_JOURNAL_RECEIVERS, SYSTOOLS.DELETE_OLD_SPOOLED_FILES.</li>
+ * <li>They remove entries while reading them: QSYS2.RECEIVE_DATA_QUEUE, QSYS2.REMOVE_USER_INDEX_ENTRY,
+ * QSYS2.REMOVE_USER_INDEX_ENTRY_BINARY.</li>
+ * <li>They send data or messages: QSYS2.SEND_DATA_QUEUE, QSYS2.SEND_DATA_QUEUE_BINARY, QSYS2.SEND_DATA_QUEUE_UTF8,
+ * QSYS2.SEND_MESSAGE, SYSTOOLS.SEND_EMAIL, SYSTOOLS.LPRINTF (writes to the job log), SYSTOOLS.REPLY_INQUIRY_MESSAGES,
+ * SYSTOOLS.LICENSE_EXPIRATION_CHECK (sends a message to QSYSOPR).</li>
+ * <li>They run arbitrary commands: QSYS2.QCMDEXC (both the procedure and the scalar function).</li>
+ * <li>They change system, network, storage, or hardware configuration: QSYS2.ADD_TIME_SERVER, QSYS2.REMOVE_TIME_SERVER,
+ * QSYS2.CHANGE_OBJECTCONNECT, QSYS2.SET_SERVER_SBS_ROUTING, QSYS2.ADD_ISCSI_TARGET, QSYS2.CHANGE_ISCSI_TARGET,
+ * QSYS2.REMOVE_ISCSI_TARGET, QSYS2.ADD_SERVICE_TOOLS_SERVER_CONFIGURATION_ENTRY,
+ * QSYS2.CHANGE_SERVICE_TOOLS_SERVER_CONFIGURATION_ENTRY, QSYS2.REMOVE_SERVICE_TOOLS_SERVER_CONFIGURATION_ENTRY,
+ * QSYS2.CHANGE_SERVICE_TOOLS_SERVER, QSYS2.CHANGE_IOP, QSYS2.ADD_DEVICE_LOCKING_POLICY, QSYS2.CHANGE_DEVICE_LOCKING_POLICY,
+ * QSYS2.REMOVE_DEVICE_LOCKING_POLICY, QSYS2.CREATE_LOCKING_POLICY, QSYS2.DELETE_LOCKING_POLICY, QSYS2.UNLOCK_DEVICE,
+ * QSYS2.CHANGE_DISK_PATH_TIMEOUTS, QSYS2.CHANGE_DISK_PATHS, QSYS2.FACTORY_RESET_DEVICE, QSYS2.SET_JVM,
+ * QSYS2.SET_PASE_SHELL_INFO, QSYS2.PROCESS_SYSTEM_LIMITS_ALERTS.</li>
+ * <li>They change work management state: QSYS2.ADD_TRACKED_JOB_QUEUE, QSYS2.CLEAR_TRACKED_JOB_QUEUE,
+ * QSYS2.REMOVE_TRACKED_JOB_QUEUE, SYSTOOLS.END_JOBS, SYSTOOLS.PUTENV (changes the job's environment).</li>
+ * <li>They change security data: QSYS2.CHANGE_TOTP_KEY, SYSTOOLS.CHANGE_USER_PROFILE, SYSTOOLS.ADD_VALIDATION_LIST_ENTRY,
+ * SYSTOOLS.CHANGE_VALIDATION_LIST_ENTRY, SYSTOOLS.REMOVE_VALIDATION_LIST_ENTRY.</li>
+ * <li>They validate credentials, and a failed check may count toward the profile's invalid sign-on attempts:
+ * QSYS2.CHECK_PASSWORD, QSYS2.CHECK_TOTP.</li>
+ * </ul>
+ * <p>
+ * The HTTP functions and the MQ functions that write or remove messages are excluded from the built-in
+ * function list for similar reasons; see the comments in that list.
+ * </p>
+ * <p>
+ * QSYS2.SERVICES_INFO, QSYS2.SYSTEM_OBJECT_TYPES, QSYS2.SYSLIMTBL, and SYSTOOLS.SPECIAL_AUTHORITY_DATA_MART are
+ * tables, which a basic query may already read, so they are not in any allow list.
+ * </p>
+ * <p>
+ * Some allow-listed services contact other systems while only reading: QSYS2.DNS_LOOKUP, QSYS2.DNS_LOOKUP_IP,
+ * SYSTOOLS.PING, and the SYSTOOLS PTF and CVE currency services, which fetch data from IBM.
+ * </p>
+ * <p>
  * An instance is not thread-safe; each {@link SystemConnection} owns its own.
+ * </p>
  */
 public class BasicQueryVerifier {
     private static final String PROP_DISABLE_BUILTINS_IN_BASIC_QUERY = "mapepire.bqo.disablebuiltins";
@@ -70,24 +118,222 @@ public class BasicQueryVerifier {
         )));
     //@formatter:on
 
-    // Schema-qualified functions allowed in a basic query, keyed by schema name. These are read-only IBM i
-    // services that only return information.
+    // Schema-qualified functions allowed in a basic query, keyed by schema name. These are IBM i services that only
+    // return information; see the class Javadoc for the services that were deliberately left out.
     //@formatter:off
     private static final Map<String, Set<String>> s_qualifiedFunctionsAllowedInBasicQuery = convertString2dArrayToMapOfSets(new String[][] {
+            { "QSYS2", "ACTIVATION_GROUP_INFO" },
+            { "QSYS2", "ACTIVE_DB_CONNECTIONS" },
             { "QSYS2", "ACTIVE_JOB_INFO" },
+            { "QSYS2", "CERTIFICATE_INFO" },
+            { "QSYS2", "COMPARE_IFS" },
+            { "QSYS2", "CREATE_DATA_JOURNAL_READER" },
+            { "QSYS2", "DATA_AREA_INFO" },
+            { "QSYS2", "DATA_QUEUE_ENTRIES" },
+            { "QSYS2", "DB_TRANSACTION_JOURNAL_INFO" },
+            { "QSYS2", "DB_TRANSACTION_OBJECT_INFO" },
+            { "QSYS2", "DB_TRANSACTION_RECORD_INFO" },
+            { "QSYS2", "DISPLAY_JOURNAL" },
+            { "QSYS2", "DNS_LOOKUP" },
+            { "QSYS2", "DNS_LOOKUP_IP" },
+            { "QSYS2", "EKM_INFO" },
             { "QSYS2", "GET_JOB_INFO" },
+            { "QSYS2", "HARDWARE_RESOURCE_INFO" },
+            { "QSYS2", "HISTORY_LOG_INFO" },
+            { "QSYS2", "IFS_JOB_INFO" },
+            { "QSYS2", "IFS_OBJECT_LOCK_INFO" },
+            { "QSYS2", "IFS_OBJECT_PRIVILEGES" },
+            { "QSYS2", "IFS_OBJECT_REFERENCES_INFO" },
+            { "QSYS2", "IFS_OBJECT_STATISTICS" },
+            { "QSYS2", "IFS_READ" },
+            { "QSYS2", "IFS_READ_BINARY" },
+            { "QSYS2", "IFS_READ_UTF8" },
             { "QSYS2", "JOBLOG_INFO" },
+            { "QSYS2", "JOB_INFO" },
+            { "QSYS2", "JOB_LOCK_INFO" },
+            { "QSYS2", "JVM_INFO" },
+            { "QSYS2", "KERBEROS_KEYTAB_ENTRIES" },
+            { "QSYS2", "LIBRARY_INFO" },
+            { "QSYS2", "MEMORY_POOL" },
+            { "QSYS2", "MESSAGE_QUEUE_INFO" },
+            { "QSYS2", "OBJECT_PRIVILEGES" },
             { "QSYS2", "OBJECT_STATISTICS" },
+            { "QSYS2", "OPEN_FILES" },
+            { "QSYS2", "OUTPUT_QUEUE_ENTRIES" },
             { "QSYS2", "PARSE_STATEMENT" },
+            { "QSYS2", "PRESTART_JOB_STATISTICS" },
+            { "QSYS2", "PROGRAM_RESOLVED_ACTIVATIONS" },
+            { "QSYS2", "PROGRAM_RESOLVED_IMPORTS" },
+            { "QSYS2", "SAVE_FILE_OBJECTS" },
+            { "QSYS2", "SPOOLED_FILE_INFO" },
+            { "QSYS2", "SQL_CHECK_AUTHORITY" },
+            { "QSYS2", "SQL_CHECK_FUNCTION_USAGE" },
+            { "QSYS2", "SQL_CHECK_SPECIAL_AUTHORITY" },
+            { "QSYS2", "STACK_INFO" },
+            { "QSYS2", "SYSDISKSTAT" },
+            { "QSYS2", "SYSTEM_ACTIVITY_INFO" },
+            { "QSYS2", "SYSTEM_STATUS" },
+            { "QSYS2", "TRACKED_JOB_INFO" },
+            { "QSYS2", "USER_INDEX_ENTRIES" },
+            { "QSYS2", "USER_SPACE" },
+            { "QSYS2", "VERIFY_NAME" },
+            { "QSYS2", "WATCH_DETAIL" },
+            { "SYSTOOLS", "CHECK_COMMAND_SYNTAX" },
+            { "SYSTOOLS", "CHECK_PRODUCT_OPTIONS" },
+            { "SYSTOOLS", "CVE_CURRENCY" },
+            { "SYSTOOLS", "CVE_INFO" },
+            { "SYSTOOLS", "CVE_PTFS" },
+            { "SYSTOOLS", "DEFECTIVE_PTF_CURRENCY_LOCAL" },
+            { "SYSTOOLS", "ENDED_JOB_INFO" },
+            { "SYSTOOLS", "ERRNO_INFO" },
+            { "SYSTOOLS", "EVEN" },
+            { "SYSTOOLS", "GETENV" },
+            { "SYSTOOLS", "GROUP_PTF_CURRENCY_LOCAL" },
+            { "SYSTOOLS", "IFS_ACCESS" },
+            { "SYSTOOLS", "IFS_PATH" },
+            { "SYSTOOLS", "JOB_NAME" },
+            { "SYSTOOLS", "JOB_NAME_DETAILS" },
+            { "SYSTOOLS", "JOB_NUMBER" },
+            { "SYSTOOLS", "JOB_USER" },
+            { "SYSTOOLS", "JOURNAL_APPLY_INFO" },
+            { "SYSTOOLS", "ODD" },
+            { "SYSTOOLS", "PING" },
+            { "SYSTOOLS", "PTF_COVER_LETTER" },
+            { "SYSTOOLS", "SPLIT" },
+            { "SYSTOOLS", "SPOOLED_FILE_DATA" },
+            { "SYSTOOLS", "USER_DRDA_AUTHENTICATION_ENTRIES" },
         });
 
-    // Schema-qualified views allowed in a basic query, keyed by schema name. These are read-only catalog views.
+    // Schema-qualified views allowed in a basic query, keyed by schema name. These are IBM i services and catalog
+    // views that only return information.
     private static final Map<String, Set<String>> s_qualifiedViewsAllowedInBasicQuery = convertString2dArrayToMapOfSets(new String[][] {
+            { "QSYS2", "ASP_INFO" },
+            { "QSYS2", "ASP_JOB_INFO" },
+            { "QSYS2", "ASP_VARY_INFO" },
+            { "QSYS2", "AUDIT_JOURNAL_DATA_MART_INFO" },
+            { "QSYS2", "AUTHORITY_COLLECTION" },
+            { "QSYS2", "AUTHORITY_COLLECTION_DLO" },
+            { "QSYS2", "AUTHORITY_COLLECTION_FSOBJ" },
+            { "QSYS2", "AUTHORITY_COLLECTION_IFS" },
+            { "QSYS2", "AUTHORITY_COLLECTION_LIBRARIES" },
+            { "QSYS2", "AUTHORITY_COLLECTION_OBJECT" },
+            { "QSYS2", "AUTHORIZATION_LIST_INFO" },
+            { "QSYS2", "AUTHORIZATION_LIST_USER_INFO" },
+            { "QSYS2", "AUTOSTART_JOB_INFO" },
+            { "QSYS2", "BINDING_DIRECTORY_INFO" },
+            { "QSYS2", "BOUND_MODULE_INFO" },
+            { "QSYS2", "BOUND_SRVPGM_INFO" },
+            { "QSYS2", "CERTIFICATE_USAGE_INFO" },
+            { "QSYS2", "COLLECTION_SERVICES_INFO" },
+            { "QSYS2", "COMMAND_INFO" },
+            { "QSYS2", "COMMUNICATIONS_ENTRY_INFO" },
+            { "QSYS2", "DATA_AREA_INFO" },
+            { "QSYS2", "DATA_QUEUE_INFO" },
+            { "QSYS2", "DB_TRANSACTION_INFO" },
+            { "QSYS2", "DISK_PATH_TIMEOUTS_INFO" },
+            { "QSYS2", "DRDA_AUTHENTICATION_ENTRY_INFO" },
+            { "QSYS2", "ELECTRONIC_SERVICE_AGENT_INFO" },
+            { "QSYS2", "ENVIRONMENT_VARIABLE_INFO" },
+            { "QSYS2", "EXIT_POINT_INFO" },
+            { "QSYS2", "EXIT_PROGRAM_INFO" },
+            { "QSYS2", "FUNCTION_INFO" },
+            { "QSYS2", "FUNCTION_USAGE" },
+            { "QSYS2", "GEOGRAPHIC_MIRRORING_INFO" },
+            { "QSYS2", "GROUP_PROFILE_ENTRIES" },
+            { "QSYS2", "GROUP_PTF_INFO" },
+            { "QSYS2", "HARDWARE_RESOURCE_INFO" },
+            { "QSYS2", "HTTP_SERVER_INFO" },
+            { "QSYS2", "ISCSI_INFO" },
+            { "QSYS2", "JOB_DESCRIPTION_INFO" },
+            { "QSYS2", "JOB_QUEUE_INFO" },
+            { "QSYS2", "JOURNALED_OBJECTS" },
+            { "QSYS2", "JOURNAL_CODE_INFO" },
+            { "QSYS2", "JOURNAL_INFO" },
+            { "QSYS2", "JOURNAL_INHERIT_RULES" },
+            { "QSYS2", "JOURNAL_RECEIVER_INFO" },
+            { "QSYS2", "JVM_INFO" },
+            { "QSYS2", "LIBRARY_LIST_INFO" },
+            { "QSYS2", "LICENSE_INFO" },
+            { "QSYS2", "LOCKING_POLICY_INFO" },
+            { "QSYS2", "MEDIA_LIBRARY_INFO" },
+            { "QSYS2", "MEMORY_POOL_INFO" },
+            { "QSYS2", "MESSAGE_FILE_DATA" },
+            { "QSYS2", "MESSAGE_QUEUE_INFO" },
+            { "QSYS2", "NETSTAT_INFO" },
+            { "QSYS2", "NETSTAT_INTERFACE_INFO" },
+            { "QSYS2", "NETSTAT_JOB_INFO" },
+            { "QSYS2", "NETSTAT_ROUTE_INFO" },
+            { "QSYS2", "NETWORK_ATTRIBUTE_INFO" },
+            { "QSYS2", "NVME_INFO" },
+            { "QSYS2", "OBJECTCONNECT_INFO" },
+            { "QSYS2", "OBJECT_LOCK_INFO" },
+            { "QSYS2", "OBJECT_OWNERSHIP" },
+            { "QSYS2", "OBJECT_PRIVILEGES" },
+            { "QSYS2", "OUTPUT_QUEUE_ENTRIES" },
+            { "QSYS2", "OUTPUT_QUEUE_ENTRIES_BASIC" },
+            { "QSYS2", "OUTPUT_QUEUE_INFO" },
+            { "QSYS2", "PRESTART_JOB_INFO" },
+            { "QSYS2", "PROGRAM_EXPORT_IMPORT_INFO" },
+            { "QSYS2", "PROGRAM_INFO" },
+            { "QSYS2", "PTF_INFO" },
+            { "QSYS2", "RDB_ENTRY_INFO" },
+            { "QSYS2", "RECORD_LOCK_INFO" },
+            { "QSYS2", "REMOTE_JOURNAL_INFO" },
+            { "QSYS2", "REPLY_LIST_INFO" },
+            { "QSYS2", "ROUTING_ENTRY_INFO" },
+            { "QSYS2", "SAVE_FILE_INFO" },
+            { "QSYS2", "SAVE_FILE_OBJECTS" },
+            { "QSYS2", "SCHEDULED_JOB_INFO" },
+            { "QSYS2", "SECURITY_INFO" },
+            { "QSYS2", "SERVER_SBS_CONFIGURATION" },
+            { "QSYS2", "SERVER_SBS_ROUTING" },
+            { "QSYS2", "SERVER_SHARE_INFO" },
+            { "QSYS2", "SERVICE_TOOLS_SERVER_CONFIGURATION_ENTRY_INFO" },
+            { "QSYS2", "SERVICE_TOOLS_SERVER_INFO" },
+            { "QSYS2", "SFP_TRANSCEIVER_INFO" },
+            { "QSYS2", "SMAPP_ACCESS_PATHS" },
+            { "QSYS2", "SMTP_ATTRIBUTES" },
+            { "QSYS2", "SOFTWARE_PRODUCT_INFO" },
+            { "QSYS2", "SUBSYSTEM_INFO" },
+            { "QSYS2", "SUBSYSTEM_POOL_INFO" },
             { "QSYS2", "SYSCOLUMNS" },
+            { "QSYS2", "SYSDISKSTAT" },
+            { "QSYS2", "SYSLIMITS" },
+            { "QSYS2", "SYSLIMITS_BASIC" },
             { "QSYS2", "SYSROUTINES" },
             { "QSYS2", "SYSSCHEMAS" },
             { "QSYS2", "SYSTABLES" },
+            { "QSYS2", "SYSTEM_STATUS_INFO" },
+            { "QSYS2", "SYSTEM_STATUS_INFO_BASIC" },
+            { "QSYS2", "SYSTEM_VALUE_INFO" },
+            { "QSYS2", "SYSTMPSTG" },
             { "QSYS2", "SYSVIEWS" },
+            { "QSYS2", "TAPE_CARTRIDGE_INFO" },
+            { "QSYS2", "TCPIP_INFO" },
+            { "QSYS2", "TELNET_SERVER_ATTRIBUTES" },
+            { "QSYS2", "TIME_PROTOCOL_INFO" },
+            { "QSYS2", "TRACKED_JOB_QUEUES" },
+            { "QSYS2", "USER_INDEX_INFO" },
+            { "QSYS2", "USER_INFO" },
+            { "QSYS2", "USER_INFO_BASIC" },
+            { "QSYS2", "USER_SPACE_INFO" },
+            { "QSYS2", "USER_STORAGE" },
+            { "QSYS2", "WATCH_INFO" },
+            { "QSYS2", "WORKLOAD_GROUP_INFO" },
+            { "QSYS2", "WORKSTATION_INFO" },
+            { "SYSIBMADM", "ENV_SYS_INFO" },
+            { "SYSTOOLS", "CONFIGURATION_STATUS" },
+            { "SYSTOOLS", "CVE_CURRENCY" },
+            { "SYSTOOLS", "DEFECTIVE_PTF_CURRENCY" },
+            { "SYSTOOLS", "FIRMWARE_CURRENCY" },
+            { "SYSTOOLS", "GROUP_PTF_CURRENCY" },
+            { "SYSTOOLS", "GROUP_PTF_DETAILS" },
+            { "SYSTOOLS", "JOB_QUEUE_ENTRIES" },
+            { "SYSTOOLS", "OVERRIDE_INFO" },
+            { "SYSTOOLS", "OVERRIDE_INFO_ALL" },
+            { "SYSTOOLS", "POWER_SCHEDULE_INFO" },
+            { "SYSTOOLS", "PRINTER_FILE_INFO" },
+            { "SYSTOOLS", "PROBLEM_INFO" },
         });
 
     // Schema-qualified procedures allowed in a basic query, keyed by schema name. These are the read-only
