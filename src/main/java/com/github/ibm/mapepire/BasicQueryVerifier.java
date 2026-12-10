@@ -14,6 +14,8 @@ import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.regex.Pattern;
 
+import com.github.theprez.jcmdutils.StringUtils;
+
 /**
  * Decides whether a SQL statement is a basic query: a query statement that only reads schemas, tables,
  * columns, variables, allow-listed built-in functions, allow-listed schema-qualified functions, and
@@ -389,6 +391,62 @@ public class BasicQueryVerifier {
     // to keep the pattern minimal.
     private static final Pattern s_setSchemaPattern = Pattern.compile("\\s*SET\\s+SCHEMA(?:\\s*=\\s*|\\s+)(?:[A-Z_#@$][A-Z0-9_#@$]*|\"(?:[^\"]|\"\")+\"|'(?:[^']|'')+')\\s*", Pattern.CASE_INSENSITIVE);
 
+    // A VALUES statement that only reads one special register, written as VALUES(<register>) or VALUES <register>.
+    // Reading a special register has no side effects, and nothing else can appear in a matching statement, so it
+    // is allowed without QSYS2.PARSE_STATEMENT. The registers, with every spelling that is accepted for each, are
+    // from "Special registers in SQL statements" in the IBM i 7.4 Db2 for i SQL Reference.
+    //@formatter:off
+    private static final Pattern s_valuesSpecialRegisterPattern = compileValuesSpecialRegisterPattern(
+            "CURRENT CLIENT_ACCTNG", "CLIENT ACCTNG",
+            "CURRENT CLIENT_APPLNAME", "CLIENT APPLNAME",
+            "CURRENT CLIENT_PROGRAMID", "CLIENT PROGRAMID",
+            "CURRENT CLIENT_USERID", "CLIENT USERID",
+            "CURRENT CLIENT_WRKSTNNAME", "CLIENT WRKSTNNAME",
+            "CURRENT DATE", "CURRENT_DATE",
+            "CURRENT DEBUG MODE",
+            "CURRENT DECFLOAT ROUNDING MODE",
+            "CURRENT DEGREE",
+            "CURRENT IMPLICIT XMLPARSE OPTION",
+            "CURRENT PATH", "CURRENT_PATH", "CURRENT FUNCTION PATH",
+            "CURRENT SCHEMA",
+            "CURRENT SERVER", "CURRENT_SERVER",
+            "CURRENT TEMPORAL SYSTEM_TIME",
+            "CURRENT TIME", "CURRENT_TIME",
+            "CURRENT TIMESTAMP", "CURRENT_TIMESTAMP",
+            "CURRENT TIMEZONE", "CURRENT_TIMEZONE",
+            "CURRENT USER", "CURRENT_USER",
+            "SESSION_USER", "USER",
+            "SYSTEM_USER");
+    //@formatter:on
+
+    /**
+     * Compile a pattern that matches {@code VALUES(<register>)} or {@code VALUES <register>} for any one of the
+     * given special registers, ignoring case. Any amount of whitespace is allowed around the statement, around
+     * the parentheses, and between the words of a register name; at least one whitespace character must
+     * separate {@code VALUES} from a register written without parentheses.
+     *
+     * @param _registers
+     *            the special register names, with words separated by single spaces
+     * @return the compiled pattern, to be used with {@link java.util.regex.Matcher#matches()}
+     */
+    private static Pattern compileValuesSpecialRegisterPattern(final String... _registers) {
+        final StringBuilder registerAlternatives = new StringBuilder();
+        for (final String register : _registers) {
+            if (0 < registerAlternatives.length()) {
+                registerAlternatives.append('|');
+            }
+            final String[] words = register.split(" ");
+            for (int i = 0; i < words.length; ++i) {
+                if (0 < i) {
+                    registerAlternatives.append("\\s+");
+                }
+                registerAlternatives.append(Pattern.quote(words[i]));
+            }
+        }
+        final String register = "(?:" + registerAlternatives + ")";
+        return Pattern.compile("\\s*VALUES(?:\\s*\\(\\s*" + register + "\\s*\\)|\\s+" + register + ")\\s*", Pattern.CASE_INSENSITIVE);
+    }
+
     /**
      * Build an unmodifiable schema-to-object-names allow list from pairs of names.
      *
@@ -479,7 +537,8 @@ public class BasicQueryVerifier {
     /**
      * Verify that the given SQL is a basic query. A basic query is a query statement that only reads schemas,
      * tables, columns, variables, allow-listed functions, and allow-listed views. A {@code SET SCHEMA} statement
-     * with a single name or string constant as its operand is also allowed. A statement for which
+     * with a single name or string constant as its operand is also allowed, as is a {@code VALUES} statement that
+     * only reads one special register, such as {@code VALUES(CURRENT USER)}. A statement for which
      * {@code QSYS2.PARSE_STATEMENT} reports nothing is rejected, because nothing about it could be checked.
      *
      * @param _conn
@@ -487,10 +546,16 @@ public class BasicQueryVerifier {
      * @param _sql
      *            the SQL statement the client wants to run
      * @throws SQLException
-     *             if the statement is not a basic query, or the statement cannot be parsed
+     *             if the statement is null or empty, is not a basic query, or cannot be parsed
      */
     public void verify(final Connection _conn, final String _sql) throws SQLException {
-        if (null != _sql && s_setSchemaPattern.matcher(_sql).matches()) {
+        if (StringUtils.isEmpty(_sql)) {
+            throw new SQLException(SystemConnection.BASIC_QUERY_ONLY_MESSAGE, SystemConnection.SQLSTATE_NOT_AUTHORIZED, SystemConnection.BASIC_QUERY_ONLY_VENDOR_CODE);
+        }
+        if (s_setSchemaPattern.matcher(_sql).matches()) {
+            return;
+        }
+        if (s_valuesSpecialRegisterPattern.matcher(_sql).matches()) {
             return;
         }
         final Boolean b = s_knownWhetherBasicQuerySql.get(_sql);

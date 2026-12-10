@@ -94,6 +94,14 @@ You can run `SET SCHEMA` to change the default schema, for example `SET SCHEMA M
 `SET SCHEMA = MYLIB` or `SET SCHEMA 'MYLIB'`. The operand must be a single name or string constant.
 `SET CURRENT SCHEMA` and every other `SET` statement are rejected.
 
+### Reading a special register
+
+You can read a single special register with `VALUES(<register>)` or `VALUES <register>`, for example
+`VALUES(CURRENT USER)`, `VALUES CURRENT TIMESTAMP` or `VALUES CLIENT APPLNAME`. Every special register
+listed in [Special registers in SQL statements](https://www.ibm.com/docs/en/i/7.4.0?topic=statement-special-registers-in-sql-statements)
+is accepted, in any of its documented spellings. Only one register can be read this way; any other
+`VALUES` statement goes through the normal check.
+
 ## Your authority still applies
 
 Basic query only mode only narrows what you can run. It never gives you more authority. Every table,
@@ -138,6 +146,7 @@ If Db2 cannot parse the statement at all, you receive Db2's own syntax error ins
 | `UPDATE MYLIB.CUSTOMERS SET CITY = 'X'` | Rejected | Not a query |
 | `CALL MYLIB.MYPROC()` | Rejected | No procedures are allowed |
 | `SET SCHEMA MYLIB` | Allowed | Sets the default schema |
+| `VALUES(CURRENT USER)` | Allowed | Reads one special register |
 | `COMMIT` | Rejected | Not a query |
 
 ## A second line of defence
