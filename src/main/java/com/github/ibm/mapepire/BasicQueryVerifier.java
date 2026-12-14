@@ -20,7 +20,9 @@ import com.github.theprez.jcmdutils.StringUtils;
  * Decides whether a SQL statement is a basic query: a query statement that only reads schemas, tables,
  * columns, variables, allow-listed built-in functions, allow-listed schema-qualified functions, and
  * allow-listed views. Statements are analyzed with {@code QSYS2.PARSE_STATEMENT}, and the verdict for each
- * statement text is cached. No procedure may be called.
+ * statement text is cached. No procedure may be called. Two narrow forms of statement are matched as text and
+ * allowed without that analysis: {@code SET SCHEMA} (or {@code SET CURRENT SCHEMA}) with a single name as its
+ * operand, and a {@code VALUES} statement that only reads one special register.
  *
  * <p>
  * The schema-qualified allow lists were built from the IBM i Services list at
@@ -348,9 +350,9 @@ public class BasicQueryVerifier {
 
     // A SET SCHEMA or SET CURRENT SCHEMA statement (the two are synonyms) whose operand is a single ordinary
     // identifier, delimited identifier, or string constant. The operand cannot contain an expression, a function,
-    // a subquery, a comment, or a second statement: a delimited identifier or string constant can only contain its
-    // own quote character doubled, so it cannot end early. A statement that matches is allowed without
-    // QSYS2.PARSE_STATEMENT, which reports no names for it.
+    // a subquery, a comment, or a second statement: a delimited identifier or string constant can contain its own
+    // quote character only when it is doubled, so it cannot end early. A statement that matches is allowed
+    // without QSYS2.PARSE_STATEMENT, which reports no names for it and so could not approve it.
     private static final Pattern s_setSchemaPattern = Pattern.compile("\\s*SET\\s+(?:CURRENT\\s+)?SCHEMA(?:\\s*=\\s*|\\s+)(?:[A-Z_#@$][A-Z0-9_#@$]*|\"(?:[^\"]|\"\")+\"|'(?:[^']|'')+')\\s*", Pattern.CASE_INSENSITIVE);
 
     // A VALUES statement that only reads one special register, written as VALUES(<register>) or VALUES <register>.
@@ -413,7 +415,7 @@ public class BasicQueryVerifier {
      * Build an unmodifiable schema-to-object-names allow list from pairs of names.
      *
      * @param _schemaAndNamePairs
-     *            pairs of {@code {schema, name}} names, in the exact (case-sensitive) form that
+     *            {@code {schema, name}} pairs, in the exact (case-sensitive) form that
      *            QSYS2.PARSE_STATEMENT reports them
      * @return an unmodifiable map from each schema name to the unmodifiable set of object names allowed in it
      */
@@ -455,10 +457,12 @@ public class BasicQueryVerifier {
      * Returns whether the given function may be used in a basic query: either it is an allow-listed built-in
      * function, or it is a schema-qualified function on the qualified-function allow list.
      *
+     * <p>
      * Qualified names are matched exactly, without case folding. Folding would let a delimited lower-case
      * schema such as {@code "qsys2"}, which any user could create, impersonate an allow-listed system schema.
      * An unqualified non-built-in function is never allowed, because the schema it resolves to depends on the
      * SQL path and cannot be determined here.
+     * </p>
      *
      * @param _name
      *            the function name reported by QSYS2.PARSE_STATEMENT
@@ -499,9 +503,10 @@ public class BasicQueryVerifier {
     /**
      * Verify that the given SQL is a basic query. A basic query is a query statement that only reads schemas,
      * tables, columns, variables, allow-listed functions, and allow-listed views. A {@code SET SCHEMA} or
-     * {@code SET CURRENT SCHEMA} statement with a single name or string constant as its operand is also allowed, as is a {@code VALUES} statement that
-     * only reads one special register, such as {@code VALUES(CURRENT USER)}. A statement for which
-     * {@code QSYS2.PARSE_STATEMENT} reports nothing is rejected, because nothing about it could be checked.
+     * {@code SET CURRENT SCHEMA} statement with a single name or string constant as its operand is also allowed,
+     * as is a {@code VALUES} statement that only reads one special register, such as
+     * {@code VALUES(CURRENT USER)}. A statement for which {@code QSYS2.PARSE_STATEMENT} reports nothing is
+     * rejected, because nothing about it could be checked.
      *
      * @param _conn
      *            the open JDBC connection used to run {@code QSYS2.PARSE_STATEMENT}
@@ -552,7 +557,8 @@ public class BasicQueryVerifier {
                     } else if (isView) {
                         isOk = isStatementQuery && isUsageQuery && isViewAllowListed(name, schema);
                     } else {
-                        // Any other name type fails, including a procedure: no procedure may be called
+                        // Schemas, tables, columns, and variables may be read. Any other name type fails,
+                        // including a procedure: no procedure may be called
                         isOk = isStatementQuery && isUsageQuery && isData;
                     }
                     if (!isOk) {
