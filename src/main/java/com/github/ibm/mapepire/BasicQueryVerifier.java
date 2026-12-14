@@ -339,38 +339,6 @@ public class BasicQueryVerifier {
         });
     //@formatter:on
 
-    // TODO: Consider allowing calls to QSYS2.GENERATE_SQL and QSYS2.GENERATE_SQL_OBJECTS, but only in a fixed
-    // format that is matched as text before the statement is analyzed with QSYS2.PARSE_STATEMENT:
-    //
-    //   CALL QSYS2.GENERATE_SQL(DATABASE_OBJECT_NAME => '<name>', DATABASE_OBJECT_LIBRARY_NAME => '<name>',
-    //                           DATABASE_OBJECT_TYPE => '<type>' <options>)
-    //   CALL QSYS2.GENERATE_SQL_OBJECTS(SYSTEM_TABLE_NAME => '<name>', SYSTEM_TABLE_SCHEMA => '<name>' <options>)
-    //
-    // Each <name> and <type> matches [^',]+ inside its quotes. <options> is zero or more parameters, each preceded
-    // by a comma, that match \s*[A-Z_]+_OPTION\s*=>\s*'[^',]*'. Whitespace between tokens is ignored, keywords
-    // and parameter names are matched without regard to case, and parameters must appear in the order shown. As
-    // Java regular expressions (compiled with Pattern.CASE_INSENSITIVE, and matched with Matcher.matches()):
-    //
-    //   \s*CALL\s+QSYS2\s*\.\s*GENERATE_SQL\s*\(\s*DATABASE_OBJECT_NAME\s*=>\s*'[^',]+'
-    //     \s*,\s*DATABASE_OBJECT_LIBRARY_NAME\s*=>\s*'[^',]+'\s*,\s*DATABASE_OBJECT_TYPE\s*=>\s*'[^',]+'
-    //     (?:\s*,\s*[A-Z_]+_OPTION\s*=>\s*'[^',]*')*\s*\)\s*
-    //
-    //   \s*CALL\s+QSYS2\s*\.\s*GENERATE_SQL_OBJECTS\s*\(\s*SYSTEM_TABLE_NAME\s*=>\s*'[^',]+'
-    //     \s*,\s*SYSTEM_TABLE_SCHEMA\s*=>\s*'[^',]+'(?:\s*,\s*[A-Z_]+_OPTION\s*=>\s*'[^',]*')*\s*\)\s*
-    //
-    // (each written as one line, without the line breaks shown here). Why this format is safe:
-    //  - Values are string literals with no quote, so they cannot end the literal early. Nothing but literals can
-    //    appear, so no expression, function, subquery, comment, or second statement can be hidden in the call,
-    //    and PARSE_STATEMENT is not needed for a matching call.
-    //  - The output location parameters (DATABASE_SOURCE_FILE_NAME, SOURCE_STREAM_FILE, and the others) do not
-    //    end in _OPTION, so they cannot be given. The generated DDL always goes to the default output in QTEMP
-    //    (Q_GENSQL or Q_GENSQOBJ), which may be cleared first (REPLACE_OPTION defaults to 1).
-    //  - Authorization needed: per-object-type authority to each object (and, for GENERATE_SQL_OBJECTS, to read
-    //    the input table), plus the authority to write the default output member.
-    // Blocker: a basic query only connection is opened with the JDBC property "access=read only", which makes the
-    // driver reject every CALL. Allowing these calls also requires "access=read call", and a replacement for the
-    // CALL-based probe in SystemConnection.verifyReadOnlyAtDriver, which expects every CALL to fail.
-
     // Verdicts for statement texts, shared by every connection. A verdict depends only on the statement text, the
     // allow lists, and the mapepire.bqo.disablebuiltins property, never on the connection that checked it. The map
     // is synchronized because connections run on separate threads. Because its keys are weak, an entry can be
@@ -378,18 +346,12 @@ public class BasicQueryVerifier {
     // mapepire.bqo.disablebuiltins while the server is running does not affect statements already cached.
     private static final Map<String, Boolean> s_knownWhetherBasicQuerySql = Collections.synchronizedMap(new WeakHashMap<String, Boolean>());
 
-    // A SET SCHEMA statement whose operand is a single ordinary identifier, delimited identifier, or string
-    // constant. The operand cannot contain an expression, a function, a subquery, a comment, or a second
-    // statement: a delimited identifier or string constant can only contain its own quote character doubled, so
-    // it cannot end early. A statement that matches is allowed without QSYS2.PARSE_STATEMENT, which reports no
-    // names for it.
-    // Db2 for i accepts other forms of this statement that are deliberately not matched, so they fall through to
-    // PARSE_STATEMENT and are rejected: SET CURRENT SCHEMA (a synonym), a host variable (?) or the two-word
-    // special register CURRENT USER as the operand, a trailing semicolon, and comments. The single-word operands
-    // USER, SESSION_USER, SYSTEM_USER, CURRENT_USER, and DEFAULT do match, but only because they look like
-    // ordinary identifiers. TODO: Consider matching SET CURRENT SCHEMA too; it is equally safe, but was left out
-    // to keep the pattern minimal.
-    private static final Pattern s_setSchemaPattern = Pattern.compile("\\s*SET\\s+SCHEMA(?:\\s*=\\s*|\\s+)(?:[A-Z_#@$][A-Z0-9_#@$]*|\"(?:[^\"]|\"\")+\"|'(?:[^']|'')+')\\s*", Pattern.CASE_INSENSITIVE);
+    // A SET SCHEMA or SET CURRENT SCHEMA statement (the two are synonyms) whose operand is a single ordinary
+    // identifier, delimited identifier, or string constant. The operand cannot contain an expression, a function,
+    // a subquery, a comment, or a second statement: a delimited identifier or string constant can only contain its
+    // own quote character doubled, so it cannot end early. A statement that matches is allowed without
+    // QSYS2.PARSE_STATEMENT, which reports no names for it.
+    private static final Pattern s_setSchemaPattern = Pattern.compile("\\s*SET\\s+(?:CURRENT\\s+)?SCHEMA(?:\\s*=\\s*|\\s+)(?:[A-Z_#@$][A-Z0-9_#@$]*|\"(?:[^\"]|\"\")+\"|'(?:[^']|'')+')\\s*", Pattern.CASE_INSENSITIVE);
 
     // A VALUES statement that only reads one special register, written as VALUES(<register>) or VALUES <register>.
     // Reading a special register has no side effects, and nothing else can appear in a matching statement, so it
@@ -536,8 +498,8 @@ public class BasicQueryVerifier {
 
     /**
      * Verify that the given SQL is a basic query. A basic query is a query statement that only reads schemas,
-     * tables, columns, variables, allow-listed functions, and allow-listed views. A {@code SET SCHEMA} statement
-     * with a single name or string constant as its operand is also allowed, as is a {@code VALUES} statement that
+     * tables, columns, variables, allow-listed functions, and allow-listed views. A {@code SET SCHEMA} or
+     * {@code SET CURRENT SCHEMA} statement with a single name or string constant as its operand is also allowed, as is a {@code VALUES} statement that
      * only reads one special register, such as {@code VALUES(CURRENT USER)}. A statement for which
      * {@code QSYS2.PARSE_STATEMENT} reports nothing is rejected, because nothing about it could be checked.
      *
