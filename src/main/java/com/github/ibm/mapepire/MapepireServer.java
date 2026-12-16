@@ -57,7 +57,7 @@ public class MapepireServer {
     // Java system property (value in seconds) that overrides DEFAULT_WS_IDLE_TIMEOUT_MILLIS
     public static final String PROP_WS_IDLE_TIMEOUT = "mapepire.ws.idletimeout";
     // WebSocket connections with no traffic for this long are closed, unless overridden via PROP_WS_IDLE_TIMEOUT
-    private static final long DEFAULT_WS_IDLE_TIMEOUT_MILLIS = TimeUnit.DAYS.toMillis(7);
+    private static final long DEFAULT_WS_IDLE_TIMEOUT_MILLIS = TimeUnit.DAYS.toMillis(1);
     // Resolved once so an invalid override is only warned about once, not on every connection
     private static final long WS_IDLE_TIMEOUT_MILLIS = resolveWsIdleTimeoutMillis();
 
