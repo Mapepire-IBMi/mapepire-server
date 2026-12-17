@@ -123,11 +123,11 @@ public class SystemConnection {
     private final String m_userProfile;
     /**
      * The password for {@link #m_userProfile}. In daemon mode this is never {@code null} or empty. In single mode
-     * it comes from the {@code mapepire.debug.pw} system property and is usually {@code null}, in which case the
-     * connection is made without explicit credentials. This is a secret: it must never be logged, traced, or
-     * included in an exception message.
+     * it comes from the {@code mapepire.debug.pw} system property or a {@code connect} request, and is
+     * {@code null} when connecting without explicit credentials. This is a secret: it must never be logged,
+     * traced, or included in an exception message.
      */
-    private final char[] m_password;
+    private char[] m_password;
     private final ClientSpecialRegisters m_clientRegs;
     private String m_applicationName;
     private final String m_clientAddress;
@@ -333,31 +333,64 @@ public class SystemConnection {
      *             rule, or if it cannot be opened
      */
     public synchronized Connection reconnect(final ConnectionMethod _connectionMethod, final String _jdbcProps, final String _applicationName) throws SQLException {
+        return reconnect(_connectionMethod, _jdbcProps, _applicationName, null);
+    }
+
+    /**
+     * Close any current JDBC connection and open a new one. The connection is first checked against the auth
+     * rules file; if the matching rule is ALLOWBASICONLY, or the client requested {@code access=read only},
+     * the connection is opened read-only.
+     *
+     * @param _connectionMethod
+     *            how to connect; {@link ConnectionMethod#CLI} is only honored in single mode on IBM i
+     * @param _jdbcProps
+     *            semicolon-separated JDBC properties to configure the connection, or {@code null}
+     * @param _applicationName
+     *            the client application name for the special registers, or empty to keep the previous one
+     * @param _password
+     *            the password for single mode authentication, or {@code null} to keep previous password / use default
+     * @return the new JDBC connection
+     * @throws SQLException
+     *             if the client's JDBC properties try to set credentials, if the connection is refused by an auth
+     *             rule, or if it cannot be opened
+     */
+    public synchronized Connection reconnect(final ConnectionMethod _connectionMethod, final String _jdbcProps, final String _applicationName, final char[] _password) throws SQLException {
         // Checked before close() so that a rejected request leaves the current connection in place
         throwIfCredentialPropertySupplied(_jdbcProps);
+
+        if (MapepireServer.isSingleMode() && null != _password && _password.length > 0) {
+            m_password = _password;
+        }
+
+        final StringBuilder extractedPassword = new StringBuilder();
+        final String effectiveJdbcProps = MapepireServer.isSingleMode() ? stripPasswordFromProps(_jdbcProps, extractedPassword) : _jdbcProps;
+        if (MapepireServer.isSingleMode() && extractedPassword.length() > 0) {
+            m_password = extractedPassword.toString().toCharArray();
+        }
+
         close();
         if (StringUtils.isNonEmpty(_applicationName)) {
             m_applicationName = _applicationName;
         }
 
-        // Store connection settings
+        // Store connection settings (with password stripped to avoid holding credentials in m_lastUsedJdbcProps)
         m_lastUsedConnectionMethod = _connectionMethod;
-        m_lastUsedJdbcProps = _jdbcProps;
+        m_lastUsedJdbcProps = effectiveJdbcProps;
 
         try {
             // check if this connection is allowed by our security rules file
             final AuthRule accessRule = AuthFile.getDefault().getAccessRuleAndThrowIfDeny(m_userProfile, m_clientAddress);
 
-            m_isBasicQueryOnly = MapepireServer.isBasicQueryOnly() || (RuleType.ALLOWBASICONLY == accessRule.getRuleType()) || isReadOnlyRequestedByProperty(_jdbcProps);
+            m_isBasicQueryOnly = MapepireServer.isBasicQueryOnly() || (RuleType.ALLOWBASICONLY == accessRule.getRuleType()) || isReadOnlyRequestedByProperty(effectiveJdbcProps);
             final String jdbcPropsStr;
             if (m_isBasicQueryOnly) {
-                if (StringUtils.isEmpty(_jdbcProps)) {
+                if (StringUtils.isEmpty(effectiveJdbcProps)) {
                     jdbcPropsStr = READ_ONLY_JDBC_PROPERTY;
                 } else {
-                    jdbcPropsStr = _jdbcProps + ";" + READ_ONLY_JDBC_PROPERTY;
+                    jdbcPropsStr = effectiveJdbcProps + ";" + READ_ONLY_JDBC_PROPERTY;
                 }
             } else {
-                jdbcPropsStr = _jdbcProps;
+                jdbcPropsStr = effectiveJdbcProps;
             }
 
             if (isUsingKerberos()) {
@@ -420,7 +453,7 @@ public class SystemConnection {
             DriverManager.registerDriver(new AS400JDBCDriver());
             final String connectionString = getConnectionString();
             if (MapepireServer.isSingleMode()) {
-                getTracer().logInfo("Using connection string " + connectionString);
+                getTracer().logInfo("Using host: " + getHost());
             }
             m_conn = verifyReadOnlyAtDriver(DriverManager.getConnection(connectionString + ";" + jdbcPropsStr));
             m_conn.setClientInfo(m_clientRegs.getProperties(_applicationName));
@@ -476,14 +509,15 @@ public class SystemConnection {
     /**
      * Refuse client-supplied JDBC properties that would set the connection's user profile or password. The
      * credentials must always be the ones the client authenticated with, because those are what the auth rules
-     * were checked against. Property names are matched case-insensitively and with surrounding whitespace
+     * were checked against. In single mode, the user profile cannot be changed, but a password may be supplied
+     * for the current user profile. Property names are matched case-insensitively and with surrounding whitespace
      * ignored, the same way the JDBC driver interprets them. The property's value is never included in the
      * exception message.
      *
      * @param _jdbcProps
      *            the semicolon-separated JDBC properties supplied by the client, or {@code null}
      * @throws SQLException
-     *             if any property in the string is a credential property
+     *             if any property in the string is a disallowed credential property
      */
     private static void throwIfCredentialPropertySupplied(final String _jdbcProps) throws SQLException {
         if (StringUtils.isEmpty(_jdbcProps)) {
@@ -491,10 +525,52 @@ public class SystemConnection {
         }
         for (final String pair : _jdbcProps.split(";")) {
             final String name = pair.split("=", 2)[0].trim().toLowerCase(Locale.ROOT);
-            if (s_credentialJdbcProperties.contains(name)) {
-                throw new SQLException(CREDENTIAL_PROPERTY_MESSAGE + name, SQLSTATE_NOT_AUTHORIZED);
+            if (MapepireServer.isSingleMode()) {
+                if ("user".equals(name)) {
+                    throw new SQLException(CREDENTIAL_PROPERTY_MESSAGE + name, SQLSTATE_NOT_AUTHORIZED);
+                }
+            } else {
+                if (s_credentialJdbcProperties.contains(name)) {
+                    throw new SQLException(CREDENTIAL_PROPERTY_MESSAGE + name, SQLSTATE_NOT_AUTHORIZED);
+                }
             }
         }
+    }
+
+    /**
+     * In single mode, extract any {@code password} property from the JDBC properties string and return the
+     * string with {@code password=...} removed, so that credentials are not stored in {@link #m_lastUsedJdbcProps}.
+     *
+     * @param _jdbcProps
+     *            the semicolon-separated JDBC properties supplied by the client, or {@code null}
+     * @param _extractedPassword
+     *            if not {@code null} and a password property is present, receives the password value
+     * @return the JDBC properties string without the password property
+     */
+    private static String stripPasswordFromProps(final String _jdbcProps, final StringBuilder _extractedPassword) {
+        if (StringUtils.isEmpty(_jdbcProps)) {
+            return _jdbcProps;
+        }
+        final StringBuilder cleanedProps = new StringBuilder();
+        for (final String pair : _jdbcProps.split(";")) {
+            if (StringUtils.isEmpty(pair.trim())) {
+                continue;
+            }
+            final String[] keyValue = pair.split("=", 2);
+            final String name = keyValue[0].trim().toLowerCase(Locale.ROOT);
+            if ("password".equals(name)) {
+                if (2 == keyValue.length && null != _extractedPassword) {
+                    _extractedPassword.setLength(0);
+                    _extractedPassword.append(keyValue[1].trim());
+                }
+            } else {
+                if (cleanedProps.length() > 0) {
+                    cleanedProps.append(";");
+                }
+                cleanedProps.append(pair);
+            }
+        }
+        return cleanedProps.toString();
     }
 
     /**
