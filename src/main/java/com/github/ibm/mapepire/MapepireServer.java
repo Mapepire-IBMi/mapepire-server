@@ -39,7 +39,6 @@ import com.github.ibm.mapepire.authfile.AuthFile;
 import com.github.ibm.mapepire.certstuff.ServerCertGetter;
 import com.github.ibm.mapepire.certstuff.ServerCertInfo;
 import com.github.ibm.mapepire.http.BlobServlet;
-import com.github.ibm.mapepire.http.InstallLocationServlet;
 import com.github.ibm.mapepire.http.Routes;
 import com.github.ibm.mapepire.http.VersionServlet;
 import com.github.ibm.mapepire.ws.DbSocketCreator;
@@ -310,7 +309,6 @@ public class MapepireServer {
                 final ServletContextHandler context = new ServletContextHandler(ServletContextHandler.SESSIONS);
                 context.setContextPath("/");
                 context.addServlet(new ServletHolder(VersionServlet.class), Routes.VERSION);
-                context.addServlet(new ServletHolder(InstallLocationServlet.class), Routes.SOURCE);
                 context.addServlet(new ServletHolder(BlobServlet.class), Routes.BLOB);
 
                 final Constraint constraint = new Constraint();
