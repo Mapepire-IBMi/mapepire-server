@@ -39,8 +39,6 @@ import com.google.gson.JsonParser;
 
 public class DataStreamProcessor implements Runnable {
 
-    private static final Object s_replyWriterLock = new String("Response Writer Lock");
-
     private final SystemConnection m_conn;
     private final BufferedReader m_in;
     private final PrintStream m_out;
@@ -252,7 +250,7 @@ public class DataStreamProcessor implements Runnable {
      *             if the response cannot be written
      */
     public void sendResponse(final String _response) throws UnsupportedEncodingException, IOException {
-        synchronized (s_replyWriterLock) {
+        synchronized (m_out) {
             m_out.write((_response + "\n").getBytes("UTF-8"));
             m_conn.getTracer().logDatastreamOut(_response);
             m_out.flush();
