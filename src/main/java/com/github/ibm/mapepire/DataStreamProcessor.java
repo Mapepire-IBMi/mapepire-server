@@ -251,7 +251,7 @@ public class DataStreamProcessor implements Runnable {
      */
     public void sendResponse(final String _response) throws UnsupportedEncodingException, IOException {
         synchronized (m_out) {
-            m_out.write((_response + "\n").getBytes("UTF-8"));
+            m_out.write((_response.endsWith("\n") ? _response : (_response + "\n")).getBytes("UTF-8"));
             m_conn.getTracer().logDatastreamOut(_response);
             m_out.flush();
         }
