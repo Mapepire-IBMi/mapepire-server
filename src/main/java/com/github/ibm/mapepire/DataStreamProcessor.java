@@ -139,23 +139,43 @@ public class DataStreamProcessor implements Runnable {
     }
 
     /**
-     * Create the pool that runs asynchronous requests. The pool starts a new thread for each request until
-     * {@link #THREADPOOL_MAX_REQUEST_THREADS} threads exist, and only then queues requests. Idle threads beyond
-     * the core size exit after {@link #THREADPOOL_REQUEST_THREAD_IDLE_TIMEOUT_MINUTES} minute(s). Threads are
-     * named {@code WebSocket-<number>}. If the queue is full, the request runs on the thread that submitted it.
+     * Create the pool that runs asynchronous requests, using the configured pool settings.
      *
      * @return the new pool
+     * @see #createRequestExecutor(int, int, int, long)
      */
     private static ThreadPoolExecutor createRequestExecutor() {
-        final GrowBeforeQueueingQueue queue = new GrowBeforeQueueingQueue(THREADPOOL_REQUEST_QUEUE_CAPACITY);
+        return createRequestExecutor(THREADPOOL_CORE_REQUEST_THREADS, THREADPOOL_MAX_REQUEST_THREADS, THREADPOOL_REQUEST_QUEUE_CAPACITY,
+                TimeUnit.MINUTES.toMillis(THREADPOOL_REQUEST_THREAD_IDLE_TIMEOUT_MINUTES));
+    }
+
+    /**
+     * Create a pool that runs asynchronous requests. The pool starts a new thread for each request until
+     * {@code _maxThreads} threads exist, and only then queues requests. Idle threads beyond the core size exit
+     * after {@code _idleTimeoutMillis}. Threads are named {@code WebSocket-<number>}. If the queue is full, the
+     * request runs on the thread that submitted it. Visible to the package so that tests can build pools with
+     * different settings.
+     *
+     * @param _coreThreads
+     *            the number of threads to keep once created; lowered to {@code _maxThreads} if larger
+     * @param _maxThreads
+     *            the maximum number of threads
+     * @param _queueCapacity
+     *            the number of requests that may wait once the pool is at its maximum size
+     * @param _idleTimeoutMillis
+     *            how long a thread beyond the core size may be idle before it exits, in milliseconds
+     * @return the new pool
+     */
+    static ThreadPoolExecutor createRequestExecutor(final int _coreThreads, final int _maxThreads, final int _queueCapacity, final long _idleTimeoutMillis) {
+        final GrowBeforeQueueingQueue queue = new GrowBeforeQueueingQueue(_queueCapacity);
         final ThreadFactory threadFactory = new ThreadFactory() {
             @Override
             public Thread newThread(final Runnable _task) {
                 return new Thread(_task, "WebSocket-" + s_requestThreadCounter.incrementAndGet());
             }
         };
-        final ThreadPoolExecutor executor = new ThreadPoolExecutor(Math.min(THREADPOOL_CORE_REQUEST_THREADS, THREADPOOL_MAX_REQUEST_THREADS), THREADPOOL_MAX_REQUEST_THREADS,
-                THREADPOOL_REQUEST_THREAD_IDLE_TIMEOUT_MINUTES, TimeUnit.MINUTES, queue, threadFactory, new ThreadPoolExecutor.CallerRunsPolicy());
+        final ThreadPoolExecutor executor = new ThreadPoolExecutor(Math.min(_coreThreads, _maxThreads), _maxThreads,
+                _idleTimeoutMillis, TimeUnit.MILLISECONDS, queue, threadFactory, new ThreadPoolExecutor.CallerRunsPolicy());
         queue.setExecutor(executor);
         return executor;
     }
