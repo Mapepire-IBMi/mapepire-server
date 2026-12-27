@@ -39,7 +39,6 @@ import com.github.ibm.mapepire.authfile.AuthFile;
 import com.github.ibm.mapepire.certstuff.ServerCertGetter;
 import com.github.ibm.mapepire.certstuff.ServerCertInfo;
 import com.github.ibm.mapepire.http.BlobServlet;
-import com.github.ibm.mapepire.http.InstallLocationServlet;
 import com.github.ibm.mapepire.http.Routes;
 import com.github.ibm.mapepire.http.VersionServlet;
 import com.github.ibm.mapepire.ws.DbSocketCreator;
@@ -57,7 +56,7 @@ public class MapepireServer {
     // Java system property (value in seconds) that overrides DEFAULT_WS_IDLE_TIMEOUT_MILLIS
     public static final String PROP_WS_IDLE_TIMEOUT = "mapepire.ws.idletimeout";
     // WebSocket connections with no traffic for this long are closed, unless overridden via PROP_WS_IDLE_TIMEOUT
-    private static final long DEFAULT_WS_IDLE_TIMEOUT_MILLIS = TimeUnit.DAYS.toMillis(7);
+    private static final long DEFAULT_WS_IDLE_TIMEOUT_MILLIS = TimeUnit.DAYS.toMillis(1);
     // Resolved once so an invalid override is only warned about once, not on every connection
     private static final long WS_IDLE_TIMEOUT_MILLIS = resolveWsIdleTimeoutMillis();
 
@@ -310,7 +309,6 @@ public class MapepireServer {
                 final ServletContextHandler context = new ServletContextHandler(ServletContextHandler.SESSIONS);
                 context.setContextPath("/");
                 context.addServlet(new ServletHolder(VersionServlet.class), Routes.VERSION);
-                context.addServlet(new ServletHolder(InstallLocationServlet.class), Routes.SOURCE);
                 context.addServlet(new ServletHolder(BlobServlet.class), Routes.BLOB);
 
                 final Constraint constraint = new Constraint();
