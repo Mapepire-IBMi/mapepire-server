@@ -570,6 +570,12 @@ public class BasicQueryVerifier {
                 if (!hasRows) {
                     // PARSE_STATEMENT reports nothing for a statement that names no objects (such as COMMIT) or
                     // that it cannot parse, so there is no evidence that the statement is a query
+                    // It also returns zero rows for certain SQL compound statements, for instance
+                    // ```
+                    //   begin
+                    //     update   scott123.ttt set name = ''zzz'';
+                    //   end;
+                    // ```
                     s_knownWhetherBasicQuerySql.put(_sql, Boolean.FALSE);
                     throw new SQLException(SystemConnection.BASIC_QUERY_ONLY_MESSAGE, SystemConnection.SQLSTATE_NOT_AUTHORIZED, SystemConnection.BASIC_QUERY_ONLY_VENDOR_CODE);
                 }
