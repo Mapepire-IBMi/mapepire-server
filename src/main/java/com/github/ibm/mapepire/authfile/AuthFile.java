@@ -108,7 +108,7 @@ public class AuthFile {
         if (SystemConnection.isRunningOnIBMi() && new File("/qsys.lib/qaie.lib/iprules.file").exists()) {
             // This check is intentionally brutal. If this fails, Mapepire startup will fail, for security reasons
             Tracer.globalInfo("Attempting to load IP rules from governance table.");
-            final Process p =Runtime.getRuntime().exec(new String[] { "/usr/bin/qsh", "-c", "/usr/bin/db2 -s \"select RULE, FILTER from QAIE.IPRULES order by priority desc\"" });
+            final Process p =Runtime.getRuntime().exec(new String[] { "/usr/bin/qsh", "-c", "/usr/bin/db2 -s \"select RULE, FILTER from QUSRAIE.IPRULES order by priority desc\"" });
             
             boolean hasProcessedSomeOutput = false;
             // qsh will convert the output from the database to the current job CCSID. Easiest way to guess at this is through the "os400.job.file.encoding" property
