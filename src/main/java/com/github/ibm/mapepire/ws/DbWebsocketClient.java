@@ -176,10 +176,15 @@ public class DbWebsocketClient extends WebSocketAdapter implements WebSocketPing
         this.payload.write((byte)b);
       }
 
+      @Override
+      public synchronized void write(final byte[] _b, final int _off, final int _len) {
+        payload.write(_b, _off, _len);
+      }
+
       public byte[] getBytes() {
         return payload.toByteArray();
       }
-
+      
       @Override
       public synchronized void flush() throws IOException {
         if (endpoint.getRemote() != null) {
