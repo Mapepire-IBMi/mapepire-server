@@ -186,6 +186,16 @@ public abstract class BlockRetrievableRequest extends ClientRequest {
         if (_rs.isClosed()) {
             return ret.setDone(true);
         }
+        // Column metadata is constant for the life of the result set, so read it once per block
+        // instead of once per cell.
+        final ResultSetMetaData metaData = _rs.getMetaData();
+        final int numCols = metaData.getColumnCount();
+        final String[] columnNames = new String[numCols + 1];
+        final int[] columnTypes = new int[numCols + 1];
+        for (int col = 1; col <= numCols; ++col) {
+            columnNames[col] = metaData.getColumnName(col);
+            columnTypes[col] = metaData.getColumnType(col);
+        }
         for (int i = 0; i < _numRows; ++i) {
             if (!_rs.next()) {
                 ret.setDone(true);
@@ -210,16 +220,15 @@ public abstract class BlockRetrievableRequest extends ClientRequest {
             }
             final LinkedHashMap<String, Object> mapRowData = new LinkedHashMap<String, Object>();
             final LinkedList<Object> terseRowData = new LinkedList<Object>();
-            final int numCols = _rs.getMetaData().getColumnCount();
             for (int col = 1; col <= numCols; ++col) {
-                String column = _rs.getMetaData().getColumnName(col);
+                String column = columnNames[col];
                 Object cellData = _rs.getObject(col);
                 Object cellDataForResponse = null;
                 if (null == cellData) {
                     cellDataForResponse = null;
                 } else if (cellData instanceof CharSequence) {
                     cellDataForResponse = cellData.toString();
-                    int columnType = _rs.getMetaData().getColumnType(col);
+                    int columnType = columnTypes[col];
                     if (columnType == Types.CHAR || columnType == Types.NCHAR) {
                         cellDataForResponse = ((String) cellDataForResponse).replaceAll("\\s+$", "");
                     }
