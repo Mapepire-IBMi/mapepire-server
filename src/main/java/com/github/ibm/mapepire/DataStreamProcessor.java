@@ -8,6 +8,11 @@ import java.io.PrintStream;
 import java.io.UnsupportedEncodingException;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import com.github.ibm.mapepire.requests.BadReq;
 import com.github.ibm.mapepire.requests.BlockRetrievableRequest;
@@ -39,6 +44,59 @@ import com.google.gson.JsonParser;
 
 public class DataStreamProcessor implements Runnable {
 
+    // Java system property that sets the maximum number of threads used to run requests concurrently
+    public static final String THREADPOOL_PROP_MAX_REQUEST_THREADS = "mapepire.requests.maxthreads";
+    private static final int THREADPOOL_DEFAULT_MAX_REQUEST_THREADS = 8000;
+    private static final int THREADPOOL_CORE_REQUEST_THREADS = 7;
+    private static final int THREADPOOL_REQUEST_QUEUE_CAPACITY = 1000;
+    private static final long THREADPOOL_REQUEST_THREAD_IDLE_TIMEOUT_MINUTES = 1;
+    private static final int THREADPOOL_MAX_REQUEST_THREADS = resolveMaxRequestThreads();
+    private static final AtomicLong s_requestThreadCounter = new AtomicLong(0);
+
+    // The pool that runs every asynchronous request, shared by all connections in this JVM. A request is
+    // asynchronous unless it is run in test mode, is forced synchronous by the caller, or reports that it must
+    // run synchronously; see dispatch(). Expected behavior:
+    //
+    // 1. Core threads. While fewer than THREADPOOL_CORE_REQUEST_THREADS threads exist, every submitted request
+    //    starts a new thread, even if other threads are idle. Core threads are created lazily as requests
+    //    arrive; none are pre-started. Once created, core threads are never reclaimed, so an idle server
+    //    keeps that many threads parked.
+    //
+    // 2. Growth before queueing. Beyond the core size, a request starts a new thread whenever every existing
+    //    thread is busy and the pool is below THREADPOOL_MAX_REQUEST_THREADS. A request is only placed in the
+    //    queue when an idle thread is available to take it right away, or when the pool is already at its
+    //    maximum size. A request therefore never waits behind long-running work while the pool can still
+    //    grow, which matters because a single request can hold a thread for as long as a database statement
+    //    runs. (A stock ThreadPoolExecutor does the opposite: it fills its queue before growing past the core
+    //    size. GrowBeforeQueueingQueue exists to prevent that.)
+    //
+    // 3. Maximum size. THREADPOOL_MAX_REQUEST_THREADS defaults to THREADPOOL_DEFAULT_MAX_REQUEST_THREADS and
+    //    can be changed with the THREADPOOL_PROP_MAX_REQUEST_THREADS Java system property. If it is smaller than
+    //    THREADPOOL_CORE_REQUEST_THREADS, the core size is lowered to match it.
+    //
+    // 4. Queueing at the maximum. Once the pool is at its maximum size and every thread is busy, requests wait
+    //    in a bounded queue of THREADPOOL_REQUEST_QUEUE_CAPACITY entries and run in arrival order as threads
+    //    free up.
+    //
+    // 5. Overflow. When the pool is at its maximum size, every thread is busy, and the queue is full, the
+    //    request is run on the thread that submitted it (CallerRunsPolicy). For this class that is the
+    //    connection's reader thread, so that connection stops reading further requests until the overflowed
+    //    request finishes. This pushes back on a client that is sending faster than the server can run
+    //    requests. No request is dropped, and none fails with a RejectedExecutionException.
+    //
+    // 6. Idle timeout. A non-core thread that has been idle for THREADPOOL_REQUEST_THREAD_IDLE_TIMEOUT_MINUTES
+    //    exits, so after a burst the pool shrinks back to the core size. Core threads do not time out.
+    //
+    // 7. Thread names. Threads are named "WebSocket-<n>", where <n> is a process-wide counter that only
+    //    increases (s_requestThreadCounter). Numbers are not reused, so a high number does not mean that many
+    //    threads currently exist.
+    //
+    // 8. Ordering. The pool does not order requests across threads. Requests from one
+    //    connection may run concurrently and may finish in any order, exactly as they did when each request
+    //    had a thread of its own. Responses are still written one at a time per connection; see
+    //    sendResponse(). Threads are non-daemon, as before.
+    private static final ThreadPoolExecutor s_requestExecutor = createRequestExecutor();
+
     private final SystemConnection m_conn;
     private final BufferedReader m_in;
     private final PrintStream m_out;
@@ -55,12 +113,59 @@ public class DataStreamProcessor implements Runnable {
         m_isTestMode = _isTestMode;
     }
 
+    /**
+     * Determine the maximum number of request threads. The default is
+     * {@link #THREADPOOL_DEFAULT_MAX_REQUEST_THREADS}; it can be overridden with the
+     * {@link #THREADPOOL_PROP_MAX_REQUEST_THREADS} Java system property. A value that is not a positive integer
+     * is ignored with a warning.
+     *
+     * @return the maximum number of threads used to run requests concurrently
+     */
+    private static int resolveMaxRequestThreads() {
+        final String str = System.getProperty(THREADPOOL_PROP_MAX_REQUEST_THREADS);
+        if (StringUtils.isEmpty(str)) {
+            return THREADPOOL_DEFAULT_MAX_REQUEST_THREADS;
+        }
+        try {
+            final int maxThreads = Integer.parseInt(str.trim());
+            if (0 < maxThreads) {
+                return maxThreads;
+            }
+        } catch (final NumberFormatException _e) {
+            // Fall through to the warning below
+        }
+        Tracer.globalWarn("Invalid " + THREADPOOL_PROP_MAX_REQUEST_THREADS + " value '" + str + "', using default " + THREADPOOL_DEFAULT_MAX_REQUEST_THREADS);
+        return THREADPOOL_DEFAULT_MAX_REQUEST_THREADS;
+    }
+
+    /**
+     * Create the pool that runs asynchronous requests. The pool starts a new thread for each request until
+     * {@link #THREADPOOL_MAX_REQUEST_THREADS} threads exist, and only then queues requests. Idle threads beyond
+     * the core size exit after {@link #THREADPOOL_REQUEST_THREAD_IDLE_TIMEOUT_MINUTES} minute(s). Threads are
+     * named {@code WebSocket-<number>}. If the queue is full, the request runs on the thread that submitted it.
+     *
+     * @return the new pool
+     */
+    private static ThreadPoolExecutor createRequestExecutor() {
+        final GrowBeforeQueueingQueue queue = new GrowBeforeQueueingQueue(THREADPOOL_REQUEST_QUEUE_CAPACITY);
+        final ThreadFactory threadFactory = new ThreadFactory() {
+            @Override
+            public Thread newThread(final Runnable _task) {
+                return new Thread(_task, "WebSocket-" + s_requestThreadCounter.incrementAndGet());
+            }
+        };
+        final ThreadPoolExecutor executor = new ThreadPoolExecutor(Math.min(THREADPOOL_CORE_REQUEST_THREADS, THREADPOOL_MAX_REQUEST_THREADS), THREADPOOL_MAX_REQUEST_THREADS,
+                THREADPOOL_REQUEST_THREAD_IDLE_TIMEOUT_MINUTES, TimeUnit.MINUTES, queue, threadFactory, new ThreadPoolExecutor.CallerRunsPolicy());
+        queue.setExecutor(executor);
+        return executor;
+    }
+
     private void dispatch(final ClientRequest _req) {
         dispatch(_req, false);
     }
 
     /**
-     * Run a request, either on the calling thread or on a new thread of its own.
+     * Run a request, either on the calling thread or on a pooled thread.
      * <p>
      * The request runs synchronously when in test mode, when {@code _isForcedSynchronous} is set, or when the
      * request itself reports that it must run synchronously; otherwise it runs asynchronously.
@@ -76,7 +181,7 @@ public class DataStreamProcessor implements Runnable {
             _req.run();
         } else {
             m_conn.getTracer().logInfo("asynchronously dispatcing a request of type: " + _req.getClass().getSimpleName());
-            new Thread(_req).start();
+            s_requestExecutor.execute(_req);
         }
     }
 
@@ -259,6 +364,35 @@ public class DataStreamProcessor implements Runnable {
 
     public void end() {
         m_conn.close();
+    }
+
+    /**
+     * A bounded queue that refuses a task while every pool thread is busy and the pool can still grow. A
+     * {@link ThreadPoolExecutor} starts a thread beyond its core size only when its queue refuses a task, so
+     * this makes the pool grow to its maximum size before any request has to wait in the queue.
+     */
+    private static final class GrowBeforeQueueingQueue extends LinkedBlockingQueue<Runnable> {
+
+        private static final long serialVersionUID = 1L;
+
+        private volatile ThreadPoolExecutor m_executor = null;
+
+        private GrowBeforeQueueingQueue(final int _capacity) {
+            super(_capacity);
+        }
+
+        @Override
+        public boolean offer(final Runnable _task) {
+            final ThreadPoolExecutor executor = m_executor;
+            if (null != executor && executor.getPoolSize() < executor.getMaximumPoolSize() && executor.getActiveCount() >= executor.getPoolSize()) {
+                return false;
+            }
+            return super.offer(_task);
+        }
+
+        private void setExecutor(final ThreadPoolExecutor _executor) {
+            m_executor = _executor;
+        }
     }
 
 }
