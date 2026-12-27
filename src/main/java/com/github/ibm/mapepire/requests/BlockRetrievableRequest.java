@@ -192,9 +192,13 @@ public abstract class BlockRetrievableRequest extends ClientRequest {
         final int numCols = metaData.getColumnCount();
         final String[] columnNames = new String[numCols + 1];
         final int[] columnTypes = new int[numCols + 1];
+        // DATE, TIME and TIMESTAMP values are always sent as getString() text, so fetch them that way
+        // directly instead of calling getObject() and having the driver convert the value a second time.
+        final boolean[] isFetchedAsString = new boolean[numCols + 1];
         for (int col = 1; col <= numCols; ++col) {
             columnNames[col] = metaData.getColumnName(col);
             columnTypes[col] = metaData.getColumnType(col);
+            isFetchedAsString[col] = columnTypes[col] == Types.DATE || columnTypes[col] == Types.TIME || columnTypes[col] == Types.TIMESTAMP;
         }
         for (int i = 0; i < _numRows; ++i) {
             if (!_rs.next()) {
@@ -222,7 +226,7 @@ public abstract class BlockRetrievableRequest extends ClientRequest {
             final LinkedList<Object> terseRowData = new LinkedList<Object>();
             for (int col = 1; col <= numCols; ++col) {
                 String column = columnNames[col];
-                Object cellData = _rs.getObject(col);
+                Object cellData = isFetchedAsString[col] ? _rs.getString(col) : _rs.getObject(col);
                 Object cellDataForResponse = null;
                 if (null == cellData) {
                     cellDataForResponse = null;
@@ -230,7 +234,7 @@ public abstract class BlockRetrievableRequest extends ClientRequest {
                     cellDataForResponse = cellData.toString();
                     int columnType = columnTypes[col];
                     if (columnType == Types.CHAR || columnType == Types.NCHAR) {
-                        cellDataForResponse = ((String) cellDataForResponse).replaceAll("\\s+$", "");
+                        cellDataForResponse = trimTrailingWhitespace((String) cellDataForResponse);
                     }
                 } else if (cellData instanceof Number || cellData instanceof Boolean) {
                     cellDataForResponse = cellData;
@@ -324,6 +328,28 @@ public abstract class BlockRetrievableRequest extends ClientRequest {
             conn.getTracer().logErr(e);
             return null;
         }
+    }
+
+    /**
+     * Removes trailing whitespace from a string. Equivalent to
+     * {@code _s.replaceAll("\\s+$", "")}, but without compiling a regular expression on every call.
+     * Whitespace here is the same set that the regex {@code \s} matches by default: space, tab,
+     * line feed, vertical tab, form feed, and carriage return.
+     *
+     * @param _s the string to trim
+     * @return the string without trailing whitespace; {@code _s} itself if there was none
+     */
+    private static String trimTrailingWhitespace(final String _s) {
+        int end = _s.length();
+        while (end > 0) {
+            final char c = _s.charAt(end - 1);
+            if (c == ' ' || c == '\t' || c == '\n' || c == '\u000B' || c == '\f' || c == '\r') {
+                --end;
+            } else {
+                break;
+            }
+        }
+        return end == _s.length() ? _s : _s.substring(0, end);
     }
 
     private static byte[] readAllBytes(InputStream in) throws IOException {
