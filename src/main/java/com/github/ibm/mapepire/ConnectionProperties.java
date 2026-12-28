@@ -63,6 +63,19 @@ public final class ConnectionProperties {
     }
 
     /**
+     * Creates a copy of another set of properties. The copy has the same properties in the same order, and
+     * changing it does not change the original, or the other way around.
+     *
+     * @param _other
+     *            the properties to copy, or {@code null} for none
+     */
+    public ConnectionProperties(final ConnectionProperties _other) {
+        if (null != _other) {
+            m_properties.putAll(_other.m_properties);
+        }
+    }
+
+    /**
      * Creates an empty set of properties.
      */
     public ConnectionProperties() {
