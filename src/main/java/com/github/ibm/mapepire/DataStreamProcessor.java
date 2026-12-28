@@ -1,11 +1,14 @@
 package com.github.ibm.mapepire;
 
 import java.io.BufferedReader;
+import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
 import java.io.PrintStream;
 import java.io.UnsupportedEncodingException;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -38,11 +41,16 @@ import com.github.ibm.mapepire.requests.SetConfig;
 import com.github.ibm.mapepire.requests.UnknownReq;
 import com.github.ibm.mapepire.requests.UnparsableReq;
 import com.github.theprez.jcmdutils.StringUtils;
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 public class DataStreamProcessor implements Runnable {
+    private static final int REPLY_BUFFER_SIZE = 64 * 1024;
+
+    private static final Gson s_gson = new GsonBuilder().serializeNulls().create();
 
     // Java system property that sets the maximum number of threads used to run requests concurrently
     public static final String THREADPOOL_PROP_MAX_REQUEST_THREADS = "mapepire.requests.maxthreads";
@@ -100,15 +108,15 @@ public class DataStreamProcessor implements Runnable {
     private final SystemConnection m_conn;
     private final BufferedReader m_in;
     private final PrintStream m_out;
+    private final BufferedWriter m_replyWriter;
     private final Map<String, RunSql> m_queriesMap = new HashMap<String, RunSql>();
     private final Map<String, PrepareSql> m_prepStmtMap = new HashMap<String, PrepareSql>();
     private final boolean m_isTestMode;
 
-    public DataStreamProcessor(final InputStream _in, final PrintStream _out, final SystemConnection _conn,
-            final boolean _isTestMode)
-            throws UnsupportedEncodingException {
+    public DataStreamProcessor(final InputStream _in, final PrintStream _out, final SystemConnection _conn, final boolean _isTestMode) throws UnsupportedEncodingException {
         m_in = new BufferedReader(new InputStreamReader(_in, "UTF-8"));
         m_out = _out;
+        m_replyWriter = new BufferedWriter(new OutputStreamWriter(_out, StandardCharsets.UTF_8), REPLY_BUFFER_SIZE);
         m_conn = _conn;
         m_isTestMode = _isTestMode;
     }
@@ -379,6 +387,26 @@ public class DataStreamProcessor implements Runnable {
             m_out.write((_response.endsWith("\n") ? _response : (_response + "\n")).getBytes("UTF-8"));
             m_conn.getTracer().logDatastreamOut(_response);
             m_out.flush();
+        }
+    }
+
+    /**
+     * Serialize a response directly to the output stream as one UTF-8 line, without building an intermediate
+     * JSON string. Output is buffered and flushed once the whole line has been written. Writes are serialized
+     * so that responses from concurrently running requests are never interleaved.
+     *
+     * @param _data
+     *            the reply fields to serialize as a single JSON object
+     * @throws IOException
+     *             if the response cannot be written
+     */
+    public void sendResponse(final Map<String, Object> _data) throws IOException {
+        synchronized (m_out) {
+            s_gson.toJson(_data, m_replyWriter);
+            m_replyWriter.write('\n');
+            //TODO: determine how to handle tracing this data stream, if at all. Probably best left up to clients anyway
+            //  m_conn.getTracer().logDatastreamOut(_response);
+            m_replyWriter.flush();
         }
     }
 
