@@ -11,6 +11,7 @@ import org.eclipse.jetty.websocket.api.WebSocketPingPongListener;
 
 import java.io.*;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -202,7 +203,8 @@ public class DbWebsocketClient extends WebSocketAdapter implements WebSocketPing
     };
 
     PrintStream out = new PrintStream(outStream);
-
-    return new DataStreamProcessor(in, out, conn, false);
+    PrintWriter pw = new PrintWriter(out, false, StandardCharsets.UTF_8);
+    return new DataStreamProcessor(in, pw, conn, false);
   }
+
 }
