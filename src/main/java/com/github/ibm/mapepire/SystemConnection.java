@@ -3,7 +3,6 @@ package com.github.ibm.mapepire;
 import java.io.File;
 import java.io.IOException;
 import java.sql.Connection;
-import java.sql.Driver;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -68,10 +67,10 @@ public class SystemConnection {
     private AS400 m_localIBMi;
     private ConnectionMethod m_lastUsedConnectionMethod = ConnectionMethod.CLI;
     /**
-     * The JDBC properties passed to the last call to {@code reconnect()}, which are used if the connection is
-     * reopened automatically. It is the same object that was passed in. It does not include the
-     * {@code access=read only} that {@code reconnect()} adds when it restricts a connection to basic queries,
-     * so a restriction is worked out again on each reconnect. It never includes the defaults in
+     * A copy of the JDBC properties passed to the last call to {@code reconnect()}, which are used if the
+     * connection is reopened automatically. It includes the {@code access=read only} that {@code reconnect()}
+     * adds when it restricts a connection to basic queries, so a connection that was restricted stays
+     * restricted when it is reopened automatically. It never includes the defaults in
      * {@code s_defaultJtOpenProperties}, which are added only when the connection URL is built.
      */
     private ConnectionProperties m_lastUsedJdbcProps = new ConnectionProperties();
@@ -214,7 +213,7 @@ public class SystemConnection {
             return ((AS400JDBCConnection) connection).getSystem();
         }
 
-        if (m_localIBMi == null && isRunningOnIBMi()) {
+        if (null == m_localIBMi && isRunningOnIBMi()) {
             final boolean secure = "true".equals(m_lastUsedJdbcProps.getProperty("secure"));
             m_localIBMi = secure ? new SecureAS400() : new AS400();
         }
@@ -273,7 +272,7 @@ public class SystemConnection {
             m_conn = null;
         }
 
-        if (m_localIBMi != null) {
+        if (null != m_localIBMi) {
             try {
                 m_localIBMi.disconnectAllServices();
             } catch (final Exception _e) {
@@ -308,7 +307,8 @@ public class SystemConnection {
      * Close any current JDBC connection and open a new one. The connection is first checked against the auth
      * rules file; if the server, the matching rule, or the client's JDBC properties restrict it to basic queries,
      * the connection is opened read-only. In that case {@code access=read only} is set in a copy of
-     * {@code _jdbcProps} that is used to open the connection, and {@code _jdbcProps} itself is not changed.
+     * {@code _jdbcProps}, which is used to open the connection and kept for reconnecting later, and
+     * {@code _jdbcProps} itself is not changed.
      * The defaults in {@code s_defaultJtOpenProperties} are added to the URL of a Toolbox ({@code jdbc:as400:})
      * connection for any property that {@code _jdbcProps} does not specify, but not to a Kerberos connection or
      * a native connection. The connection string, which has no credentials or properties in it, is logged.
@@ -316,8 +316,7 @@ public class SystemConnection {
      * @param _connectionMethod
      *            how to connect; {@link ConnectionMethod#CLI} is only honored in single mode on IBM i
      * @param _jdbcProps
-     *            the JDBC properties supplied by the client. This object is kept, unchanged, for reconnecting
-     *            later
+     *            the JDBC properties supplied by the client; this object is not changed
      * @param _applicationName
      *            the client application name for the special registers, or empty to keep the previous one
      * @return the new JDBC connection
@@ -343,8 +342,8 @@ public class SystemConnection {
             final AuthRule accessRule = AuthFile.getDefault().getAccessRuleAndThrowIfDeny(m_userProfile, m_clientAddress);
 
             m_isBasicQueryOnly = MapepireServer.isBasicQueryOnly() || (RuleType.ALLOWBASICONLY == accessRule.getRuleType()) || isReadOnlyRequestedByProperty(_jdbcProps);
-            if(m_isBasicQueryOnly) {
-                jdbcProps.set("access","read only");
+            if (m_isBasicQueryOnly) {
+                jdbcProps.set("access", "read only");
             }
 
             if (isUsingKerberos()) {
@@ -393,14 +392,13 @@ public class SystemConnection {
             DriverManager.registerDriver(new AS400JDBCDriver());
             final String connectionString = getConnectionString();
             getTracer().logInfo("Using connection string " + connectionString);
-           
-            final Connection connection; 
-            if(connectionString.startsWith("jdbc:as400:")) {
+
+            final Connection connection;
+            if (connectionString.startsWith("jdbc:as400:")) {
                 final String jdbcUrl = connectionString + ";" + jdbcProps.getJdbcString(s_defaultJtOpenProperties);
-                if(MapepireServer.isSingleMode()) {
+                if (MapepireServer.isSingleMode()) {
                     connection = DriverManager.getConnection(jdbcUrl);
-                }
-                else {
+                } else {
                     connection = DriverManager.getConnection(jdbcUrl, getConnectionUserAndPasswordProperties());
                 }
             } else {
