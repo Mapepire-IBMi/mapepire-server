@@ -64,43 +64,43 @@ public class DataStreamProcessor implements Runnable {
     // run synchronously; see dispatch(). Expected behavior:
     //
     // 1. Core threads. While fewer than THREADPOOL_CORE_REQUEST_THREADS threads exist, every submitted request
-    //    starts a new thread, even if other threads are idle. Core threads are created lazily as requests
-    //    arrive; none are pre-started. Once created, core threads are never reclaimed, so an idle server
-    //    keeps that many threads parked.
+    // starts a new thread, even if other threads are idle. Core threads are created lazily as requests
+    // arrive; none are pre-started. Once created, core threads are never reclaimed, so an idle server
+    // keeps that many threads parked.
     //
     // 2. Growth before queueing. Beyond the core size, a request starts a new thread whenever every existing
-    //    thread is busy and the pool is below THREADPOOL_MAX_REQUEST_THREADS. A request is only placed in the
-    //    queue when an idle thread is available to take it right away, or when the pool is already at its
-    //    maximum size. A request therefore never waits behind long-running work while the pool can still
-    //    grow, which matters because a single request can hold a thread for as long as a database statement
-    //    runs. (A stock ThreadPoolExecutor does the opposite: it fills its queue before growing past the core
-    //    size. GrowBeforeQueueingQueue exists to prevent that.)
+    // thread is busy and the pool is below THREADPOOL_MAX_REQUEST_THREADS. A request is only placed in the
+    // queue when an idle thread is available to take it right away, or when the pool is already at its
+    // maximum size. A request therefore never waits behind long-running work while the pool can still
+    // grow, which matters because a single request can hold a thread for as long as a database statement
+    // runs. (A stock ThreadPoolExecutor does the opposite: it fills its queue before growing past the core
+    // size. GrowBeforeQueueingQueue exists to prevent that.)
     //
     // 3. Maximum size. THREADPOOL_MAX_REQUEST_THREADS defaults to THREADPOOL_DEFAULT_MAX_REQUEST_THREADS and
-    //    can be changed with the THREADPOOL_PROP_MAX_REQUEST_THREADS Java system property. If it is smaller than
-    //    THREADPOOL_CORE_REQUEST_THREADS, the core size is lowered to match it.
+    // can be changed with the THREADPOOL_PROP_MAX_REQUEST_THREADS Java system property. If it is smaller than
+    // THREADPOOL_CORE_REQUEST_THREADS, the core size is lowered to match it.
     //
     // 4. Queueing at the maximum. Once the pool is at its maximum size and every thread is busy, requests wait
-    //    in a bounded queue of THREADPOOL_REQUEST_QUEUE_CAPACITY entries and run in arrival order as threads
-    //    free up.
+    // in a bounded queue of THREADPOOL_REQUEST_QUEUE_CAPACITY entries and run in arrival order as threads
+    // free up.
     //
     // 5. Overflow. When the pool is at its maximum size, every thread is busy, and the queue is full, the
-    //    request is run on the thread that submitted it (CallerRunsPolicy). For this class that is the
-    //    connection's reader thread, so that connection stops reading further requests until the overflowed
-    //    request finishes. This pushes back on a client that is sending faster than the server can run
-    //    requests. No request is dropped, and none fails with a RejectedExecutionException.
+    // request is run on the thread that submitted it (CallerRunsPolicy). For this class that is the
+    // connection's reader thread, so that connection stops reading further requests until the overflowed
+    // request finishes. This pushes back on a client that is sending faster than the server can run
+    // requests. No request is dropped, and none fails with a RejectedExecutionException.
     //
     // 6. Idle timeout. A non-core thread that has been idle for THREADPOOL_REQUEST_THREAD_IDLE_TIMEOUT_MINUTES
-    //    exits, so after a burst the pool shrinks back to the core size. Core threads do not time out.
+    // exits, so after a burst the pool shrinks back to the core size. Core threads do not time out.
     //
     // 7. Thread names. Threads are named "WebSocket-<n>", where <n> is a process-wide counter that only
-    //    increases (s_requestThreadCounter). Numbers are not reused, so a high number does not mean that many
-    //    threads currently exist.
+    // increases (s_requestThreadCounter). Numbers are not reused, so a high number does not mean that many
+    // threads currently exist.
     //
     // 8. Ordering. The pool does not order requests across threads. Requests from one
-    //    connection may run concurrently and may finish in any order, exactly as they did when each request
-    //    had a thread of its own. Responses are still written one at a time per connection; see
-    //    sendResponse(). Threads are non-daemon, as before.
+    // connection may run concurrently and may finish in any order, exactly as they did when each request
+    // had a thread of its own. Responses are still written one at a time per connection; see
+    // sendResponse(). Threads are non-daemon, as before.
     private static final ThreadPoolExecutor s_requestExecutor = createRequestExecutor();
 
     private final SystemConnection m_conn;
@@ -149,8 +149,7 @@ public class DataStreamProcessor implements Runnable {
      * @see #createRequestExecutor(int, int, int, long)
      */
     private static ThreadPoolExecutor createRequestExecutor() {
-        return createRequestExecutor(THREADPOOL_CORE_REQUEST_THREADS, THREADPOOL_MAX_REQUEST_THREADS, THREADPOOL_REQUEST_QUEUE_CAPACITY,
-                TimeUnit.MINUTES.toMillis(THREADPOOL_REQUEST_THREAD_IDLE_TIMEOUT_MINUTES));
+        return createRequestExecutor(THREADPOOL_CORE_REQUEST_THREADS, THREADPOOL_MAX_REQUEST_THREADS, THREADPOOL_REQUEST_QUEUE_CAPACITY, TimeUnit.MINUTES.toMillis(THREADPOOL_REQUEST_THREAD_IDLE_TIMEOUT_MINUTES));
     }
 
     /**
@@ -178,8 +177,7 @@ public class DataStreamProcessor implements Runnable {
                 return new Thread(_task, "WebSocket-" + s_requestThreadCounter.incrementAndGet());
             }
         };
-        final ThreadPoolExecutor executor = new ThreadPoolExecutor(Math.min(_coreThreads, _maxThreads), _maxThreads,
-                _idleTimeoutMillis, TimeUnit.MILLISECONDS, queue, threadFactory, new ThreadPoolExecutor.CallerRunsPolicy());
+        final ThreadPoolExecutor executor = new ThreadPoolExecutor(Math.min(_coreThreads, _maxThreads), _maxThreads, _idleTimeoutMillis, TimeUnit.MILLISECONDS, queue, threadFactory, new ThreadPoolExecutor.CallerRunsPolicy());
         queue.setExecutor(executor);
         return executor;
     }
@@ -368,25 +366,6 @@ public class DataStreamProcessor implements Runnable {
     }
 
     /**
-     * Write a single response to the output stream as one UTF-8 line, and trace it. Writes are serialized so
-     * that responses from concurrently running requests are never interleaved.
-     *
-     * @param _response
-     *            the JSON text of the response
-     * @throws UnsupportedEncodingException
-     *             if UTF-8 is not supported by the JVM
-     * @throws IOException
-     *             if the response cannot be written
-     */
-    public void sendResponse(final String _response) throws UnsupportedEncodingException, IOException {
-        synchronized (m_out) {
-            m_out.write((_response.endsWith("\n") ? _response : (_response + "\n")));
-            m_conn.getTracer().logDatastreamOut(_response);
-            m_out.flush();
-        }
-    }
-
-    /**
      * Serialize a response directly to the output stream as one UTF-8 line, without building an intermediate
      * JSON string. Output goes through a buffered writer created for this response alone, and is flushed once
      * the whole line has been written. Writes are serialized so that responses from concurrently running
@@ -401,11 +380,13 @@ public class DataStreamProcessor implements Runnable {
         // Buffered because the output may be unbuffered (a WebSocket sends a frame for every write call)
         final BufferedWriter writer = new BufferedWriter(m_out, REPLY_BUFFER_SIZE);
         synchronized (m_out) {
-            s_gson.toJson(_data, writer);
-            writer.write('\n');
-            //TODO: determine how to handle tracing this data stream, if at all. Probably best left up to clients anyway
-            //  m_conn.getTracer().logDatastreamOut(_response);
-            writer.flush();
+            try {
+                s_gson.toJson(_data, writer);
+                writer.write('\n');
+            } finally {
+                // TODO: determine how to handle tracing this data stream, if at all. Probably best left up to clients anyway
+                writer.flush();
+            }
         }
     }
 
