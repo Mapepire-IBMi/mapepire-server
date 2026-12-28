@@ -203,7 +203,7 @@ public class DbWebsocketClient extends WebSocketAdapter implements WebSocketPing
     };
 
     PrintStream out = new PrintStream(outStream);
-    PrintWriter pw = new PrintWriter(out, false, StandardCharsets.UTF_8);
+    PrintWriter pw = new PrintWriter(new OutputStreamWriter(out, StandardCharsets.UTF_8));
     return new DataStreamProcessor(in, pw, conn, false);
   }
 
