@@ -69,8 +69,9 @@ public class SystemConnection {
     private ConnectionMethod m_lastUsedConnectionMethod = ConnectionMethod.CLI;
     /**
      * The JDBC properties passed to the last call to {@code reconnect()}, which are used if the connection is
-     * reopened automatically. It is the same object that was passed in, so it includes {@code access=read only}
-     * if that restriction was applied to the last connection. It never includes the defaults in
+     * reopened automatically. It is the same object that was passed in. It does not include the
+     * {@code access=read only} that {@code reconnect()} adds when it restricts a connection to basic queries,
+     * so a restriction is worked out again on each reconnect. It never includes the defaults in
      * {@code s_defaultJtOpenProperties}, which are added only when the connection URL is built.
      */
     private ConnectionProperties m_lastUsedJdbcProps = new ConnectionProperties();
@@ -306,7 +307,8 @@ public class SystemConnection {
     /**
      * Close any current JDBC connection and open a new one. The connection is first checked against the auth
      * rules file; if the server, the matching rule, or the client's JDBC properties restrict it to basic queries,
-     * the connection is opened read-only. In that case {@code access=read only} is set in {@code _jdbcProps}.
+     * the connection is opened read-only. In that case {@code access=read only} is set in a copy of
+     * {@code _jdbcProps} that is used to open the connection, and {@code _jdbcProps} itself is not changed.
      * The defaults in {@code s_defaultJtOpenProperties} are added to the URL of a Toolbox ({@code jdbc:as400:})
      * connection for any property that {@code _jdbcProps} does not specify, but not to a Kerberos connection or
      * a native connection. The connection string, which has no credentials or properties in it, is logged.
@@ -314,8 +316,8 @@ public class SystemConnection {
      * @param _connectionMethod
      *            how to connect; {@link ConnectionMethod#CLI} is only honored in single mode on IBM i
      * @param _jdbcProps
-     *            the JDBC properties supplied by the client. This object is kept for reconnecting later, and it
-     *            is changed if the connection is restricted to basic queries, as described above
+     *            the JDBC properties supplied by the client. This object is kept, unchanged, for reconnecting
+     *            later
      * @param _applicationName
      *            the client application name for the special registers, or empty to keep the previous one
      * @return the new JDBC connection
@@ -333,8 +335,8 @@ public class SystemConnection {
 
         // Store connection settings
         m_lastUsedConnectionMethod = _connectionMethod;
-        m_lastUsedJdbcProps = _jdbcProps;
-        final ConnectionProperties jdbcProps = _jdbcProps;
+        final ConnectionProperties jdbcProps = new ConnectionProperties(_jdbcProps);
+        m_lastUsedJdbcProps = jdbcProps;
 
         try {
             // check if this connection is allowed by our security rules file
