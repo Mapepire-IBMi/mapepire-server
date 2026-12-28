@@ -224,12 +224,17 @@ public class DbWebsocketClient extends WebSocketAdapter implements WebSocketPing
     public WsPrintWriter(DbWebsocketClient endpoint) {
       super(new Writer() {
 
+        // Whether a message has been started but not yet ended. Only touched while holding this writer's lock
+        private boolean isMessageOpen = false;
+
         @Override
         public void write(char[] cbuf, int off, int len) throws IOException {
           final RemoteEndpoint remote = endpoint.getRemote();
           if (remote != null) {
             try {
-              remote.sendPartialString(new String(cbuf, off, len), false);
+              final boolean isLast = len > 0 && cbuf[off + len - 1] == '\n';
+              remote.sendPartialString(new String(cbuf, off, len), isLast);
+              isMessageOpen = !isLast;
             } catch (WebSocketException e) {
               logSendFailure(endpoint, e);
             }
@@ -241,7 +246,11 @@ public class DbWebsocketClient extends WebSocketAdapter implements WebSocketPing
           final RemoteEndpoint remote = endpoint.getRemote();
           if (remote != null) {
             try {
-              remote.sendPartialString("\n", true);
+              // A write that ended in a newline has already ended the message; ending it again would send a second, empty one
+              if (isMessageOpen) {
+                remote.sendPartialString("\n", true);
+                isMessageOpen = false;
+              }
               remote.flush();
             } catch (WebSocketException e) {
               logSendFailure(endpoint, e);
