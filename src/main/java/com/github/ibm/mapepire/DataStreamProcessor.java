@@ -108,7 +108,6 @@ public class DataStreamProcessor implements Runnable {
     private final SystemConnection m_conn;
     private final BufferedReader m_in;
     private final PrintStream m_out;
-    private final BufferedWriter m_replyWriter;
     private final Map<String, RunSql> m_queriesMap = new HashMap<String, RunSql>();
     private final Map<String, PrepareSql> m_prepStmtMap = new HashMap<String, PrepareSql>();
     private final boolean m_isTestMode;
@@ -116,7 +115,6 @@ public class DataStreamProcessor implements Runnable {
     public DataStreamProcessor(final InputStream _in, final PrintStream _out, final SystemConnection _conn, final boolean _isTestMode) throws UnsupportedEncodingException {
         m_in = new BufferedReader(new InputStreamReader(_in, "UTF-8"));
         m_out = _out;
-        m_replyWriter = new BufferedWriter(new OutputStreamWriter(_out, StandardCharsets.UTF_8), REPLY_BUFFER_SIZE);
         m_conn = _conn;
         m_isTestMode = _isTestMode;
     }
@@ -392,8 +390,9 @@ public class DataStreamProcessor implements Runnable {
 
     /**
      * Serialize a response directly to the output stream as one UTF-8 line, without building an intermediate
-     * JSON string. Output is buffered and flushed once the whole line has been written. Writes are serialized
-     * so that responses from concurrently running requests are never interleaved.
+     * JSON string. Output goes through a buffered writer created for this response alone, and is flushed once
+     * the whole line has been written. Writes are serialized so that responses from concurrently running
+     * requests are never interleaved.
      *
      * @param _data
      *            the reply fields to serialize as a single JSON object
@@ -401,12 +400,13 @@ public class DataStreamProcessor implements Runnable {
      *             if the response cannot be written
      */
     public void sendResponse(final Map<String, Object> _data) throws IOException {
+        final BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(m_out, StandardCharsets.UTF_8), REPLY_BUFFER_SIZE);
         synchronized (m_out) {
-            s_gson.toJson(_data, m_replyWriter);
-            m_replyWriter.write('\n');
+            s_gson.toJson(_data, writer);
+            writer.write('\n');
             //TODO: determine how to handle tracing this data stream, if at all. Probably best left up to clients anyway
             //  m_conn.getTracer().logDatastreamOut(_response);
-            m_replyWriter.flush();
+            writer.flush();
         }
     }
 
