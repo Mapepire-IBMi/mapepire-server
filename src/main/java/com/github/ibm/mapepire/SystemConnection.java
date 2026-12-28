@@ -3,6 +3,7 @@ package com.github.ibm.mapepire;
 import java.io.File;
 import java.io.IOException;
 import java.sql.Connection;
+import java.sql.Driver;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -39,12 +40,21 @@ public class SystemConnection {
     static final String SQLSTATE_NOT_AUTHORIZED = "42505";
     static final int BASIC_QUERY_ONLY_VENDOR_CODE = -99999;
 
-    private static final String READ_ONLY_JDBC_PROPERTY = "access=read only";
     private static final String CREDENTIAL_PROPERTY_MESSAGE = "JDBC property not allowed; credentials come from the authenticated connection: ";
 
     // JDBC properties that would set the connection's identity. A client must not supply these, or it could connect
     // as a different user profile from the one the auth rules were checked against.
     private static final Set<String> s_credentialJdbcProperties = Collections.unmodifiableSet(new HashSet<String>(Arrays.asList("user", "password")));
+
+    // Non-standard defaults for Toolbox JDBC properties. Each is used only when the client does not specify a property with exactly
+    // the same name, including its case. They are added to the URL of a Toolbox ("jdbc:as400:") connection, but not to a Kerberos
+    // connection or to a native ("jdbc:db2:*LOCAL" or "jdbc:default:connection") connection.
+    private static final Properties s_defaultJtOpenProperties = new Properties();
+    static {
+        s_defaultJtOpenProperties.setProperty("prefetch", "true");
+        s_defaultJtOpenProperties.setProperty("block criteria", "2");
+        s_defaultJtOpenProperties.setProperty("block size", "10000");
+    }
 
     public enum ConnectionMethod {
         TCP, CLI;
@@ -57,7 +67,13 @@ public class SystemConnection {
     private Connection m_conn;
     private AS400 m_localIBMi;
     private ConnectionMethod m_lastUsedConnectionMethod = ConnectionMethod.CLI;
-    private String m_lastUsedJdbcProps = "";
+    /**
+     * The JDBC properties passed to the last call to {@code reconnect()}, which are used if the connection is
+     * reopened automatically. It is the same object that was passed in, so it includes {@code access=read only}
+     * if that restriction was applied to the last connection. It never includes the defaults in
+     * {@code s_defaultJtOpenProperties}, which are added only when the connection URL is built.
+     */
+    private ConnectionProperties m_lastUsedJdbcProps = new ConnectionProperties();
     /**
      * The IBM i system to connect to. In daemon mode this is the host name the client asked for, and is never
      * empty. In single mode it comes from the {@code mapepire.debug.host} system property and is usually
@@ -197,8 +213,8 @@ public class SystemConnection {
             return ((AS400JDBCConnection) connection).getSystem();
         }
 
-        if(m_localIBMi == null && isRunningOnIBMi()) {
-            final boolean secure = m_lastUsedJdbcProps.contains("secure=true");
+        if (m_localIBMi == null && isRunningOnIBMi()) {
+            final boolean secure = "true".equals(m_lastUsedJdbcProps.getProperty("secure"));
             m_localIBMi = secure ? new SecureAS400() : new AS400();
         }
 
@@ -256,7 +272,7 @@ public class SystemConnection {
             m_conn = null;
         }
 
-        if(m_localIBMi != null) {
+        if (m_localIBMi != null) {
             try {
                 m_localIBMi.disconnectAllServices();
             } catch (final Exception _e) {
@@ -267,9 +283,10 @@ public class SystemConnection {
     }
 
     /**
-     * Close any current JDBC connection and open a new one. The connection is first checked against the auth
-     * rules file; if the server, the matching rule, or the client's JDBC properties restrict it to basic queries,
-     * the connection is opened read-only.
+     * Close any current JDBC connection and open a new one, from JDBC properties given in their
+     * semicolon-separated string form. The string is parsed into a {@link ConnectionProperties}, which keeps
+     * only the {@code name=value} entries, so an entry without an {@code =} is dropped, and then
+     * {@link #reconnect(ConnectionMethod, ConnectionProperties, String)} is called.
      *
      * @param _connectionMethod
      *            how to connect; {@link ConnectionMethod#CLI} is only honored in single mode on IBM i
@@ -279,10 +296,34 @@ public class SystemConnection {
      *            the client application name for the special registers, or empty to keep the previous one
      * @return the new JDBC connection
      * @throws SQLException
-     *             if the client's JDBC properties try to set credentials, if the connection is refused by an auth
-     *             rule, or if it cannot be opened
+     *             if the client's JDBC properties include a {@code user} or {@code password} property with an
+     *             {@code =}, if the connection is refused by an auth rule, or if it cannot be opened
      */
     public synchronized Connection reconnect(final ConnectionMethod _connectionMethod, final String _jdbcProps, final String _applicationName) throws SQLException {
+        return reconnect(_connectionMethod, new ConnectionProperties(_jdbcProps), _applicationName);
+    }
+
+    /**
+     * Close any current JDBC connection and open a new one. The connection is first checked against the auth
+     * rules file; if the server, the matching rule, or the client's JDBC properties restrict it to basic queries,
+     * the connection is opened read-only. In that case {@code access=read only} is set in {@code _jdbcProps}.
+     * The defaults in {@code s_defaultJtOpenProperties} are added to the URL of a Toolbox ({@code jdbc:as400:})
+     * connection for any property that {@code _jdbcProps} does not specify, but not to a Kerberos connection or
+     * a native connection. The connection string, which has no credentials or properties in it, is logged.
+     *
+     * @param _connectionMethod
+     *            how to connect; {@link ConnectionMethod#CLI} is only honored in single mode on IBM i
+     * @param _jdbcProps
+     *            the JDBC properties supplied by the client. This object is kept for reconnecting later, and it
+     *            is changed if the connection is restricted to basic queries, as described above
+     * @param _applicationName
+     *            the client application name for the special registers, or empty to keep the previous one
+     * @return the new JDBC connection
+     * @throws SQLException
+     *             if the client's JDBC properties include a {@code user} or {@code password} property, if the
+     *             connection is refused by an auth rule, or if it cannot be opened
+     */
+    public synchronized Connection reconnect(final ConnectionMethod _connectionMethod, final ConnectionProperties _jdbcProps, final String _applicationName) throws SQLException {
         // Checked before close() so that a rejected request leaves the current connection in place
         throwIfCredentialPropertySupplied(_jdbcProps);
         close();
@@ -293,21 +334,15 @@ public class SystemConnection {
         // Store connection settings
         m_lastUsedConnectionMethod = _connectionMethod;
         m_lastUsedJdbcProps = _jdbcProps;
+        final ConnectionProperties jdbcProps = _jdbcProps;
 
         try {
             // check if this connection is allowed by our security rules file
             final AuthRule accessRule = AuthFile.getDefault().getAccessRuleAndThrowIfDeny(m_userProfile, m_clientAddress);
 
             m_isBasicQueryOnly = MapepireServer.isBasicQueryOnly() || (RuleType.ALLOWBASICONLY == accessRule.getRuleType()) || isReadOnlyRequestedByProperty(_jdbcProps);
-            final String jdbcPropsStr;
-            if (m_isBasicQueryOnly) {
-                if (StringUtils.isEmpty(_jdbcProps)) {
-                    jdbcPropsStr = READ_ONLY_JDBC_PROPERTY;
-                } else {
-                    jdbcPropsStr = _jdbcProps + ";" + READ_ONLY_JDBC_PROPERTY;
-                }
-            } else {
-                jdbcPropsStr = _jdbcProps;
+            if(m_isBasicQueryOnly) {
+                jdbcProps.set("access","read only");
             }
 
             if (isUsingKerberos()) {
@@ -321,25 +356,11 @@ public class SystemConnection {
                     as400System = new AS400(systemName);
                 }
 
-                // Parse JDBC properties into Properties object
-                final Properties jdbcProps = new Properties();
-                if (StringUtils.isNonEmpty(jdbcPropsStr)) {
-                    final String[] propPairs = jdbcPropsStr.split(";");
-                    for (final String pair : propPairs) {
-                        if (StringUtils.isNonEmpty(pair)) {
-                            final String[] keyValue = pair.split("=", 2);
-                            if (2 == keyValue.length) {
-                                jdbcProps.setProperty(keyValue[0].trim(), keyValue[1].trim());
-                            }
-                        }
-                    }
-                }
-
                 // Create AS400JDBCConnection from AS400 object
                 final AS400JDBCDriver driver = new AS400JDBCDriver();
 
                 // Connect with null database name (database name should only be used for IASP connections)
-                final Connection conn = driver.connect(as400System, jdbcProps, null);
+                final Connection conn = driver.connect(as400System, jdbcProps.getProperties(), null);
                 // Rule user names are IBM i user profile names and are never expected to be Kerberos principals (the
                 // rule syntax cannot even express an '@'). Here m_userProfile is a principal, so the rule check before
                 // connecting could only have matched wildcard rules. Re-check against the IBM i user profile that the
@@ -369,13 +390,21 @@ public class SystemConnection {
             }
             DriverManager.registerDriver(new AS400JDBCDriver());
             final String connectionString = getConnectionString();
-            if (MapepireServer.isSingleMode()) {
-                getTracer().logInfo("Using connection string " + connectionString);
+            getTracer().logInfo("Using connection string " + connectionString);
+           
+            final Connection connection; 
+            if(connectionString.startsWith("jdbc:as400:")) {
+                final String jdbcUrl = connectionString + ";" + jdbcProps.getJdbcString(s_defaultJtOpenProperties);
+                if(MapepireServer.isSingleMode()) {
+                    connection = DriverManager.getConnection(jdbcUrl);
+                }
+                else {
+                    connection = DriverManager.getConnection(jdbcUrl, getConnectionUserAndPasswordProperties());
+                }
+            } else {
+                final String jdbcUrl = connectionString + ";" + jdbcProps.getJdbcString();
+                connection = DriverManager.getConnection(jdbcUrl);
             }
-            final String jdbcUrl = connectionString + ";" + jdbcPropsStr;
-            final Connection connection = connectionString.startsWith("jdbc:as400:")
-                    ? DriverManager.getConnection(jdbcUrl, getConnectionProperties())
-                    : DriverManager.getConnection(jdbcUrl);
             m_conn = verifyReadOnlyAtDriver(connection);
             m_conn.setClientInfo(m_clientRegs.getProperties(_applicationName));
             return m_conn;
@@ -407,46 +436,38 @@ public class SystemConnection {
 
     /**
      * Returns whether the client-supplied JDBC properties request read-only access, that is, contain an
-     * {@code access=read only} property. Property names and values are matched case-insensitively and
-     * with surrounding whitespace ignored, the same way the JDBC driver interprets them.
+     * {@code access=read only} property. The name must be exactly {@code access}, in lower case; the value
+     * {@code read only} is matched ignoring case. Surrounding whitespace was already removed from both when
+     * the properties were created.
      *
      * @param _jdbcProps
-     *            the semicolon-separated JDBC properties supplied by the client, or {@code null}
-     * @return {@code true} if any {@code access} property in the string has the value {@code read only}
+     *            the JDBC properties supplied by the client
+     * @return {@code true} if the {@code access} property has the value {@code read only}
      */
-    private static boolean isReadOnlyRequestedByProperty(final String _jdbcProps) {
-        if (StringUtils.isEmpty(_jdbcProps)) {
-            return false;
-        }
-        for (final String pair : _jdbcProps.split(";")) {
-            final String[] keyValue = pair.split("=", 2);
-            if (2 == keyValue.length && "access".equalsIgnoreCase(keyValue[0].trim()) && "read only".equalsIgnoreCase(keyValue[1].trim())) {
-                return true;
-            }
-        }
-        return false;
+    private static boolean isReadOnlyRequestedByProperty(final ConnectionProperties _jdbcProps) {
+        return "read only".equalsIgnoreCase(_jdbcProps.getProperty("access"));
     }
 
     /**
      * Refuse client-supplied JDBC properties that would set the connection's user profile or password. The
      * credentials must always be the ones the client authenticated with, because those are what the auth rules
-     * were checked against. Property names are matched case-insensitively and with surrounding whitespace
-     * ignored, the same way the JDBC driver interprets them. The property's value is never included in the
+     * were checked against. Property names are matched ignoring case; surrounding whitespace was already
+     * removed from them when the properties were created. The property's value is never included in the
      * exception message.
+     * <p>
+     * This only sees the properties that are in the {@link ConnectionProperties}. A credential property that
+     * was given without an {@code =} is not kept there, so it is not refused by this method.
      *
      * @param _jdbcProps
-     *            the semicolon-separated JDBC properties supplied by the client, or {@code null}
+     *            the JDBC properties supplied by the client
      * @throws SQLException
-     *             if any property in the string is a credential property
+     *             if any property is a credential property
      */
-    private static void throwIfCredentialPropertySupplied(final String _jdbcProps) throws SQLException {
-        if (StringUtils.isEmpty(_jdbcProps)) {
-            return;
-        }
-        for (final String pair : _jdbcProps.split(";")) {
-            final String name = pair.split("=", 2)[0].trim().toLowerCase(Locale.ROOT);
-            if (s_credentialJdbcProperties.contains(name)) {
-                throw new SQLException(CREDENTIAL_PROPERTY_MESSAGE + name, SQLSTATE_NOT_AUTHORIZED);
+    private static void throwIfCredentialPropertySupplied(final ConnectionProperties _jdbcProps) throws SQLException {
+        for (final String name : _jdbcProps.getProperties().stringPropertyNames()) {
+            final String lowerCaseName = name.toLowerCase(Locale.ROOT);
+            if (s_credentialJdbcProperties.contains(lowerCaseName)) {
+                throw new SQLException(CREDENTIAL_PROPERTY_MESSAGE + lowerCaseName, SQLSTATE_NOT_AUTHORIZED);
             }
         }
     }
@@ -497,7 +518,7 @@ public class SystemConnection {
      * @throws IOException
      *             if the server is in daemon mode and the user profile or password is invalid
      */
-    private Properties getConnectionProperties() throws IOException {
+    private Properties getConnectionUserAndPasswordProperties() throws IOException {
         if (!MapepireServer.isSingleMode()) {
             if (StringUtils.isEmpty(m_userProfile) || m_userProfile.contains("*")) {
                 throw new IOException(INVALID_USERNAME_MESSAGE);
