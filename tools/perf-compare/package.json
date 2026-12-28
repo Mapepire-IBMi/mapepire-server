@@ -1,0 +1,11 @@
+{
+  "name": "mapepire-perf-compare",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Comparative load test for two Mapepire server builds, using the mapepire-js client",
+  "main": "compare.js",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@ibm/mapepire-js": "^1.1.2"
+  }
+}
