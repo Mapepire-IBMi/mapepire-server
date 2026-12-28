@@ -8,6 +8,8 @@ import java.io.InputStreamReader;
 import java.io.PipedInputStream;
 import java.io.PipedOutputStream;
 import java.io.PrintStream;
+import java.io.PrintWriter;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -261,7 +263,7 @@ public class MapepireServer {
                 if (testMode) {
                     System.setIn(new FileInputStream(testFile));
                 }
-                final DataStreamProcessor io = new DataStreamProcessor(System.in, System.out, conn, testMode);
+                final DataStreamProcessor io = new DataStreamProcessor(System.in, new PrintWriter(System.out, false, StandardCharsets.UTF_8), conn, testMode);
 
                 io.run();
             } else {

@@ -7,6 +7,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.io.PrintStream;
+import java.io.PrintWriter;
 import java.io.UnsupportedEncodingException;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
@@ -107,12 +108,12 @@ public class DataStreamProcessor implements Runnable {
 
     private final SystemConnection m_conn;
     private final BufferedReader m_in;
-    private final PrintStream m_out;
+    private final PrintWriter m_out;
     private final Map<String, RunSql> m_queriesMap = new HashMap<String, RunSql>();
     private final Map<String, PrepareSql> m_prepStmtMap = new HashMap<String, PrepareSql>();
     private final boolean m_isTestMode;
 
-    public DataStreamProcessor(final InputStream _in, final PrintStream _out, final SystemConnection _conn, final boolean _isTestMode) throws UnsupportedEncodingException {
+    public DataStreamProcessor(final InputStream _in, final PrintWriter _out, final SystemConnection _conn, final boolean _isTestMode) throws UnsupportedEncodingException {
         m_in = new BufferedReader(new InputStreamReader(_in, "UTF-8"));
         m_out = _out;
         m_conn = _conn;
@@ -382,7 +383,7 @@ public class DataStreamProcessor implements Runnable {
      */
     public void sendResponse(final String _response) throws UnsupportedEncodingException, IOException {
         synchronized (m_out) {
-            m_out.write((_response.endsWith("\n") ? _response : (_response + "\n")).getBytes("UTF-8"));
+            m_out.write((_response.endsWith("\n") ? _response : (_response + "\n")));
             m_conn.getTracer().logDatastreamOut(_response);
             m_out.flush();
         }
@@ -400,7 +401,7 @@ public class DataStreamProcessor implements Runnable {
      *             if the response cannot be written
      */
     public void sendResponse(final Map<String, Object> _data) throws IOException {
-        final BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(m_out, StandardCharsets.UTF_8), REPLY_BUFFER_SIZE);
+        final BufferedWriter writer = new BufferedWriter(m_out, REPLY_BUFFER_SIZE);
         synchronized (m_out) {
             s_gson.toJson(_data, writer);
             writer.write('\n');
