@@ -22,8 +22,6 @@ public abstract class BlockRetrievableRequest extends ClientRequest {
     protected boolean m_isDone = false;
     protected ResultSet m_rs = null;
     protected final boolean m_isTerseData;
-    /** Value of the optional "prefetch" request field, or -1 if the request did not specify one. */
-    protected final int m_prefetch;
     /** Set by {@link #closeResources()}; guarded by this. */
     protected boolean m_isReleased = false;
 
@@ -39,7 +37,6 @@ public abstract class BlockRetrievableRequest extends ClientRequest {
     protected BlockRetrievableRequest(DataStreamProcessor _io, SystemConnection _conn, JsonObject _reqObj) {
         super(_io, _conn, _reqObj);
         m_isTerseData = getRequestFieldBoolean("terse", false);
-        m_prefetch = getRequestFieldInt("prefetch", -1);
     }
 
     synchronized List<Object> getNextDataBlock(final int _numRows) throws SQLException {
