@@ -106,7 +106,11 @@ public abstract class ClientRequest implements Runnable {
                 processAfterReplySent();
             } catch (final Exception e) {
                 getConnection().getTracer().logErr(e);
-                System.exit(4);
+                // In single mode the process serves one client, so a failed reply means nobody is left to serve. Otherwise it
+                // concerns only this connection, and exiting would drop every other client.
+                if (MapepireServer.isSingleMode()) {
+                    System.exit(4);
+                }
             }
         }
     }
