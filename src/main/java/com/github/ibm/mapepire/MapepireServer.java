@@ -5,6 +5,7 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
 import java.io.PipedInputStream;
 import java.io.PipedOutputStream;
 import java.io.PrintStream;
@@ -263,7 +264,7 @@ public class MapepireServer {
                 if (testMode) {
                     System.setIn(new FileInputStream(testFile));
                 }
-                final DataStreamProcessor io = new DataStreamProcessor(System.in, new PrintWriter(System.out, false, StandardCharsets.UTF_8), conn, testMode);
+                final DataStreamProcessor io = new DataStreamProcessor(System.in, new PrintWriter(new OutputStreamWriter(System.out, StandardCharsets.UTF_8)), conn, testMode);
 
                 io.run();
             } else {
