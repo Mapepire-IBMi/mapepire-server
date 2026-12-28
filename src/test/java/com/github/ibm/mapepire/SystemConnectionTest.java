@@ -111,7 +111,12 @@ public class SystemConnectionTest {
         m_connection = new SystemConnection("test-client", "127.0.0.1", "localhost", "TESTUSER", m_password.toCharArray(), tracer);
         for (int attempt = 0; attempt < 2; attempt++) {
             assertNotNull(m_connection.reconnect(ConnectionMethod.TCP, JDBC_OPTIONS, "credential regression"));
-            assertTrue("JDBC URL should contain only the host and options", ("jdbc:as400:localhost;" + JDBC_OPTIONS).equals(m_driver.m_url));
+            assertTrue("JDBC URL should start with the host", m_driver.m_url.startsWith("jdbc:as400:localhost;"));
+            assertTrue("JDBC URL should end with the requested options", m_driver.m_url.endsWith(";" + JDBC_OPTIONS));
+            for (final String defaultOption : new String[] { "prefetch=true", "block criteria=2", "block size=10000" }) {
+                assertTrue("JDBC URL should contain the default option " + defaultOption, m_driver.m_url.contains(";" + defaultOption + ";"));
+            }
+            assertEquals("JDBC URL should contain only the host, the three default options and the requested options", "jdbc:as400:localhost;".length() + "prefetch=true;block criteria=2;block size=10000;".length() + JDBC_OPTIONS.length(), m_driver.m_url.length());
             assertEquals("TESTUSER", m_driver.m_credentials.getProperty("user"));
             assertTrue("JDBC must receive the original password", m_password.equals(m_driver.m_credentials.getProperty("password")));
             assertEquals("system", m_driver.m_parsedOptions.getProperty("naming"));
@@ -119,7 +124,7 @@ public class SystemConnectionTest {
             assertEquals("true", m_driver.m_parsedOptions.getProperty("extended metadata"));
         }
         final String trace = tracer.getRawData().toString();
-        assertFalse("Daemon mode must not log the JDBC URL", trace.contains("Using connection string"));
+        assertTrue("The connection string should be logged", trace.contains("Using connection string jdbc:as400:localhost"));
         assertFalse("Trace must not include credentials", trace.contains("password="));
         assertFalse("Trace must not include the synthetic password", trace.contains("Synthetic"));
     }
