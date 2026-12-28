@@ -5,11 +5,8 @@ import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.io.OutputStreamWriter;
-import java.io.PrintStream;
 import java.io.PrintWriter;
 import java.io.UnsupportedEncodingException;
-import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -401,6 +398,7 @@ public class DataStreamProcessor implements Runnable {
      *             if the response cannot be written
      */
     public void sendResponse(final Map<String, Object> _data) throws IOException {
+        // Buffered because the output may be unbuffered (a WebSocket sends a frame for every write call)
         final BufferedWriter writer = new BufferedWriter(m_out, REPLY_BUFFER_SIZE);
         synchronized (m_out) {
             s_gson.toJson(_data, writer);

@@ -4,6 +4,7 @@ import com.github.ibm.mapepire.DataStreamProcessor;
 import com.github.ibm.mapepire.MapepireServer;
 import com.github.ibm.mapepire.SystemConnection;
 import com.github.ibm.mapepire.Tracer;
+import org.eclipse.jetty.websocket.api.RemoteEndpoint;
 import org.eclipse.jetty.websocket.api.Session;
 import org.eclipse.jetty.websocket.api.WebSocketAdapter;
 import org.eclipse.jetty.websocket.api.WebSocketException;
@@ -167,7 +168,11 @@ public class DbWebsocketClient extends WebSocketAdapter implements WebSocketPing
   }
 
   private static DataStreamProcessor getDataStream(DbWebsocketClient endpoint, SystemConnection conn) throws UnsupportedEncodingException {
+    
     InputStream in = new ByteArrayInputStream(new byte[0]);
+    // retaining the old implementation hiddenly, as I have plenty of uncertainty that the
+    // major change will break something. 
+    if(Boolean.getBoolean("mapepire.debug.oldwsimpl")){
 
     OutputStream outStream = new OutputStream() {
       private final ByteArrayOutputStream payload = new ByteArrayOutputStream();
@@ -201,10 +206,56 @@ public class DbWebsocketClient extends WebSocketAdapter implements WebSocketPing
         this.payload.reset();
       }
     };
-
     PrintStream out = new PrintStream(outStream);
     PrintWriter pw = new PrintWriter(new OutputStreamWriter(out, StandardCharsets.UTF_8));
     return new DataStreamProcessor(in, pw, conn, false);
   }
 
+    WsPrintWriter pw2 = new WsPrintWriter(endpoint);
+    return new DataStreamProcessor(in, pw2, conn, false);
+  }
+
+  private static void logSendFailure(DbWebsocketClient endpoint, WebSocketException e) {
+    endpoint.tracer.logErr("Could not send message on connection " + endpoint.tracer.getConnectionId() + ": " + e.getMessage());
+  }
+
+  private static class WsPrintWriter extends PrintWriter {
+
+    public WsPrintWriter(DbWebsocketClient endpoint) {
+      super(new Writer() {
+
+        @Override
+        public void write(char[] cbuf, int off, int len) throws IOException {
+          final RemoteEndpoint remote = endpoint.getRemote();
+          if (remote != null) {
+            try {
+              remote.sendPartialString(new String(cbuf, off, len), false);
+            } catch (WebSocketException e) {
+              logSendFailure(endpoint, e);
+            }
+          }
+        }
+
+        @Override
+        public void flush() throws IOException {
+          final RemoteEndpoint remote = endpoint.getRemote();
+          if (remote != null) {
+            try {
+              remote.sendPartialString("\n", true);
+              remote.flush();
+            } catch (WebSocketException e) {
+              logSendFailure(endpoint, e);
+            }
+          }
+        }
+
+        @Override
+        public void close() throws IOException {
+          flush();
+        }
+
+      });
+    }
+
+  }
 }
