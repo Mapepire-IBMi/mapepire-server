@@ -1,7 +1,6 @@
 package com.github.ibm.mapepire;
 
 import java.io.IOException;
-import java.io.UnsupportedEncodingException;
 import java.sql.SQLException;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -134,7 +133,7 @@ public abstract class ClientRequest implements Runnable {
         return "Internal Error: " + _e.getClass().getSimpleName();
     }
 
-    protected void sendreply() throws UnsupportedEncodingException, IOException {
+    protected void sendreply() throws IOException {
         m_io.sendResponse(replyData);
         replyData.clear();
     }
