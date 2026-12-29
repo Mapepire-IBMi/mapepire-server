@@ -105,7 +105,7 @@ public class AuthFile {
         } else {
             Tracer.globalInfo("IP security rules file not found: " + m_file.getAbsolutePath());
         }
-        if (SystemConnection.isRunningOnIBMi() && new File("/qsys.lib/qaie.lib/iprules.file").exists()) {
+        if (SystemConnection.isRunningOnIBMi() && new File("/qsys.lib/qusraie.lib/iprules.file").exists()) {
             // This check is intentionally brutal. If this fails, Mapepire startup will fail, for security reasons
             Tracer.globalInfo("Attempting to load IP rules from governance table.");
             final Process p =Runtime.getRuntime().exec(new String[] { "/usr/bin/qsh", "-c", "/usr/bin/db2 -s \"select RULE, FILTER from QUSRAIE.IPRULES order by priority desc\"" });
