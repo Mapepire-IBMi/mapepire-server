@@ -130,6 +130,27 @@ public class SystemConnectionTest {
     }
 
     /**
+     * Verifies that a client that sends no JDBC options gets a URL with only the default options: no literal
+     * {@code null} and no trailing semicolon.
+     *
+     * @throws Exception if connection setup fails
+     */
+    @Test
+    public void jdbcUrlHasNoNullOrTrailingSeparatorWithoutClientOptions() throws Exception {
+        m_connection = new SystemConnection("test-client", "127.0.0.1", "localhost", "TESTUSER", m_password.toCharArray(), Tracer.getNew());
+        for (final String options : new String[] { null, "" }) {
+            assertNotNull(m_connection.reconnect(ConnectionMethod.TCP, options, "no options"));
+            assertTrue("JDBC URL should start with the host", m_driver.m_url.startsWith("jdbc:as400:localhost;"));
+            assertFalse("JDBC URL must not contain the text null: " + m_driver.m_url, m_driver.m_url.contains("null"));
+            assertFalse("JDBC URL must not end with a semicolon: " + m_driver.m_url, m_driver.m_url.endsWith(";"));
+            for (final String defaultOption : new String[] { "prefetch=true", "block criteria=2", "block size=10000" }) {
+                assertTrue("JDBC URL should contain the default option " + defaultOption, m_driver.m_url.contains(defaultOption));
+            }
+            assertEquals("JDBC URL should contain only the host and the three default options", "jdbc:as400:localhost;".length() + "prefetch=true;block criteria=2;block size=10000".length(), m_driver.m_url.length());
+        }
+    }
+
+    /**
      * Verifies that rejecting a credential option preserves the original open JDBC connection.
      *
      * @throws SQLException if the initial connection cannot be opened or retrieved

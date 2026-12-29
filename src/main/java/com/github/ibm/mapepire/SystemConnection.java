@@ -395,14 +395,16 @@ public class SystemConnection {
 
             final Connection connection;
             if (connectionString.startsWith("jdbc:as400:")) {
-                final String jdbcUrl = connectionString + ";" + jdbcProps.getJdbcString(s_defaultJtOpenProperties);
+                final String jdbcPropsStr = jdbcProps.getJdbcString(s_defaultJtOpenProperties);
+                final String jdbcUrl = StringUtils.isNonEmpty(jdbcPropsStr) ? connectionString + ";" + jdbcPropsStr : connectionString;
                 if (MapepireServer.isSingleMode()) {
                     connection = DriverManager.getConnection(jdbcUrl);
                 } else {
                     connection = DriverManager.getConnection(jdbcUrl, getConnectionUserAndPasswordProperties());
                 }
             } else {
-                final String jdbcUrl = connectionString + ";" + jdbcProps.getJdbcString();
+                final String jdbcPropsStr = jdbcProps.getJdbcString();
+                final String jdbcUrl = StringUtils.isNonEmpty(jdbcPropsStr) ? connectionString + ";" + jdbcPropsStr : connectionString;
                 connection = DriverManager.getConnection(jdbcUrl);
             }
             m_conn = verifyReadOnlyAtDriver(connection);
