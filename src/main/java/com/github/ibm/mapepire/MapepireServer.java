@@ -71,7 +71,7 @@ public class MapepireServer {
     private static final long DEFAULT_HEARTBEAT_TIMEOUT_MILLIS = TimeUnit.SECONDS.toMillis(90);
 
     private static final long HEARTBEAT_INTERVAL_MILLIS = resolveHeartbeatIntervalMillis();
-    private static final long HEARTBEAT_TIMEOUT_MILLIS  = resolveHeartbeatTimeoutMillis();
+    private static final long HEARTBEAT_TIMEOUT_MILLIS = resolveHeartbeatTimeoutMillis();
 
     private static volatile boolean s_isSingleMode = false;
     private static volatile boolean s_isBasicQueryOnly = Boolean.getBoolean("mapepire.basiconly");
@@ -205,6 +205,10 @@ public class MapepireServer {
         if (args.remove("--bqo") || args.remove("-bqo") || args.remove("--basic-queries-only") || args.remove("--basic-only")) {
             s_isBasicQueryOnly = true;
         }
+        final boolean isVerbose = args.remove("-v") || args.remove("--verbose");
+        if (isVerbose) {
+            SystemNativeUtils.setVerbose(System.err);
+        }
 
         try {
             SystemNativeUtils.enableJobLogging(JobLogEnabling.FOUR_ZERO_SECLVL_JOBEND);
@@ -214,6 +218,10 @@ public class MapepireServer {
             Tracer.getGlobalTracer().logInfo(Tracer.getJtOpenComponentStatusString());
             Tracer.getGlobalTracer().logInfo(Tracer.getJtOpenFileString());
             if (SystemNativeUtils.isNativeLoaded()) {
+                System.err.println("Job name is: " + SystemNativeUtils.initializeJob());
+                if (isVerbose) {
+                    System.err.println("Subsystem is: " + SystemNativeUtils.getSubsystem());
+                }
                 final PipedInputStream pipeIn = new PipedInputStream();
                 final PipedOutputStream pipeOut = new PipedOutputStream(pipeIn);
                 final PrintStream origErr = System.err;
@@ -285,7 +293,7 @@ public class MapepireServer {
                 s_server = new Server();
 
                 final ServerConnector connector;
-                final boolean isUnsecure = false; //Development only if having issues with TLS in client language runtime. NEVER commit changes which would cause this to be true in a real build. 
+                final boolean isUnsecure = false; // Development only if having issues with TLS in client language runtime. NEVER commit changes which would cause this to be true in a real build.
                 if (isUnsecure) {
                     final String uhOhWarning = "WARNING: Running in unsecure mode. Credentials are NOT encrypted!";
                     logger.println_err("\n\n" + uhOhWarning + "\n\n");
