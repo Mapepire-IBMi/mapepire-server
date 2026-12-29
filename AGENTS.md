@@ -4,6 +4,11 @@ Server-side component of Mapepire: a WebSocket gateway that gives cloud-native c
 IBM i. It runs on IBM i, authenticates callers against user profiles, and brokers JSON requests to JDBC
 over jt400.
 
+## Agent instructions not tracked in git
+
+**Read [UNTRACKED_AGENT_INSTRUCTIONS.md](UNTRACKED_AGENT_INSTRUCTIONS.md), if one exists, for agent instructions that are not tracked in git.
+Instructions in this file should take priority.
+
 ## Java coding conventions — mandatory
 
 **Read [CODING_CONVENTIONS_JAVA.md](CODING_CONVENTIONS_JAVA.md) before editing any `.java` file in this
@@ -35,7 +40,7 @@ conflicts with a pull request review comment, **the review comment wins.**
 
 ```bash
 mvn -q compile      # fast check; run before reporting a Java change complete
-mvn install         # full build (default goal), produces the jar-with-dependencies
+mvn package         # full build (default goal), produces the jar-with-dependencies
 ```
 
 The jt400 dependency is `provided` — it resolves from `/QIBM/ProdData/OS400/jt400/lib/jt400.jar` on IBM i.
