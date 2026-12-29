@@ -228,7 +228,9 @@ public class DataStreamProcessor implements Runnable {
             }
         } catch (final Exception _e) {
             m_conn.getTracer().logErr(_e);
-            System.exit(6);
+            if (MapepireServer.isSingleMode()) {
+                System.exit(6);
+            }
         }
     }
 
