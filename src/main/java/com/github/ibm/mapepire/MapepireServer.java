@@ -250,7 +250,6 @@ public class MapepireServer {
                 s_isSingleMode = true;
                 // Make sure we can process our security rules file, if it exists
                 AuthFile.getDefault().getRules();
-                AuthFile.getDefault().startPeriodicReload();
 
                 final SystemConnection conn = new SystemConnection();
                 final String testFile = System.getProperty("test.file", "");
@@ -276,7 +275,6 @@ public class MapepireServer {
 
                 // Make sure we can process our security rules file, if it exists
                 AuthFile.getDefault().getRules();
-                AuthFile.getDefault().startPeriodicReload();
 
                 if (args.remove("--traceErrors")) {
                     Tracer.getGlobalTracer().setTraceLevel(TraceLevel.ERRORS);

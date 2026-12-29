@@ -13,8 +13,6 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -30,9 +28,8 @@ import com.github.theprez.jcmdutils.StringUtils;
 
 /**
  * Loads and evaluates the IP/user connection rules, read from the rules file and, on IBM i, the
- * QAIE.IPRULES governance table. The rules are loaded on first use and, once
- * {@link #startPeriodicReload()} has been called, re-read every {@value #RELOAD_INTERVAL_MINUTES} minutes so that
- * changes take effect without a server restart.
+ * QAIE.IPRULES governance table. The rules are loaded on first use and re-read once they are more than
+ * {@value #RELOAD_INTERVAL_MINUTES} minutes old, so that changes take effect without a server restart.
  */
 public class AuthFile {
 
@@ -71,10 +68,9 @@ public class AuthFile {
 
     private final File m_file;
 
-    // Replaced wholesale by each (re)load and never modified afterwards, so readers can use a snapshot without locking
-    private volatile List<AuthRule> m_rules;
-
-    private ScheduledExecutorService m_reloadScheduler;
+    private List<AuthRule> m_rules;
+    private long m_rulesLoadedAtNanos;
+    private boolean m_hasLoadedRules = false;
 
     public AuthFile(final File _file) {
         m_file = _file;
@@ -85,89 +81,36 @@ public class AuthFile {
     }
 
     /**
-     * Get the current rules, loading them on first use. Subsequent calls return the rules most recently loaded,
-     * including any reload performed by {@link #startPeriodicReload()}.
+     * Get the current rules, loading them on first use and again once they are more than
+     * {@value #RELOAD_INTERVAL_MINUTES} minutes old, so that changes take effect without a server restart. If a
+     * reload fails the stale rules are not kept: the exception is thrown to every caller until a load succeeds, so new
+     * connections are refused rather than checked against rules that may no longer be current.
      *
      * @return the rules, in evaluation order
      * @throws IOException
-     *             if the rules have not been loaded yet and cannot be loaded
+     *             if the rules cannot be loaded
      */
-    public List<AuthRule> getRules() throws IOException {
-        final List<AuthRule> rules = m_rules;
-        if (null != rules) {
-            return rules;
+    public synchronized List<AuthRule> getRules() throws IOException {
+        if (null != m_rules && System.nanoTime() - m_rulesLoadedAtNanos >= TimeUnit.MINUTES.toNanos(RELOAD_INTERVAL_MINUTES)) {
+            m_rules = null;
         }
-        synchronized (this) {
-            if (null == m_rules) {
-                m_rules = loadRules(true);
-            }
+        if (null != m_rules) {
             return m_rules;
         }
+        final List<AuthRule> ret = loadRules(!m_hasLoadedRules);
+        m_rules = ret;
+        m_rulesLoadedAtNanos = System.nanoTime();
+        m_hasLoadedRules = true;
+        return ret;
     }
 
     /**
-     * Begin re-reading the rules every {@value #RELOAD_INTERVAL_MINUTES} minutes, from the rules file and the
-     * governance table. A reload that fails is logged and the previously loaded rules stay in effect. Calling this
-     * more than once has no further effect.
-     */
-    public synchronized void startPeriodicReload() {
-        if (null != m_reloadScheduler) {
-            return;
-        }
-        // Daemon thread, so that it never prevents the JVM from exiting
-        m_reloadScheduler = Executors.newSingleThreadScheduledExecutor(_r -> {
-            final Thread thread = new Thread(_r, "MapepireIpRulesReload");
-            thread.setDaemon(true);
-            return thread;
-        });
-        // Fixed delay rather than fixed rate, so a slow governance table query can never overlap the next reload
-        m_reloadScheduler.scheduleWithFixedDelay(this::reloadRules, RELOAD_INTERVAL_MINUTES, RELOAD_INTERVAL_MINUTES, TimeUnit.MINUTES);
-    }
-
-    /**
-     * Re-read the rules and, if that succeeds, make them the rules in effect. Never throws: an exception escaping a
-     * scheduled task would silently cancel all later reloads. On failure the previous rules are kept, so a transient
-     * problem such as a timed-out governance table query does not change who may connect.
-     */
-    private void reloadRules() {
-        try {
-            final List<AuthRule> newRules = loadRules(false);
-            final List<AuthRule> oldRules = m_rules;
-            m_rules = newRules;
-            if (null == oldRules || !describeRules(oldRules).equals(describeRules(newRules))) {
-                Tracer.globalInfo("IP rules changed. Now using " + newRules.size() + " rules.");
-            }
-        } catch (final Exception _e) {
-            Tracer.globalErr("Unable to reload IP rules. Continuing to use the previously loaded rules.");
-            Tracer.globalErr(_e);
-        }
-    }
-
-    /**
-     * Render the rules as text, so that two rule lists can be compared by what they allow and deny. Where a rule came
-     * from (file line or table entry) is deliberately left out.
-     *
-     * @param _rules
-     *            the rules to render
-     * @return one line per rule, in order
-     */
-    private static String describeRules(final List<AuthRule> _rules) {
-        final StringBuilder sb = new StringBuilder();
-        for (final AuthRule rule : _rules) {
-            sb.append(rule.getRuleType()).append(' ').append(rule.m_user).append('@').append(rule.m_ip).append('\n');
-        }
-        return sb.toString();
-    }
-
-    /**
-     * Read the rules from the rules file and, on IBM i, the governance table. This is deliberately not synchronized: the
-     * governance table query can take up to {@value #GOVERNANCE_QUERY_TIMEOUT_SECONDS} seconds and must not block
-     * connections that are being checked against the rules already in effect.
+     * Read the rules from the rules file and, on IBM i, the governance table.
      *
      * @param _isInitialLoad
-     *            {@code true} for the first load at startup, {@code false} for a periodic reload. A writable rules file is
-     *            warned about and has its permissions tightened only on the initial load, so that the same warning is not
-     *            repeated every {@value #RELOAD_INTERVAL_MINUTES} minutes
+     *            {@code true} for the first load, {@code false} for a reload. A writable rules file is warned about and
+     *            has its permissions tightened only on the initial load, so that the same warning is not repeated every
+     *            {@value #RELOAD_INTERVAL_MINUTES} minutes
      * @return the rules, in evaluation order: file rules first, then table rules
      * @throws IOException
      *             if the file is unreadable, or the file or governance table contains an invalid entry or cannot be processed
