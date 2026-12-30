@@ -218,7 +218,11 @@ public class MapepireServer {
             Tracer.getGlobalTracer().logInfo(Tracer.getJtOpenComponentStatusString());
             Tracer.getGlobalTracer().logInfo(Tracer.getJtOpenFileString());
             if (SystemNativeUtils.isNativeLoaded()) {
-                System.err.println("Job name is: " + SystemNativeUtils.initializeJob());
+                String jobName = SystemNativeUtils.initializeJob();
+                System.err.println("Job name is: " + jobName);
+                System.err.println("To hunt for the job log, try these commands:");
+                System.err.println("    DSPJOBLOG JOB("+jobName+")");
+                System.err.println("    WRKSPLF SELECT(*ALL) JOB("+jobName+")");
                 if (isVerbose) {
                     System.err.println("Subsystem is: " + SystemNativeUtils.getSubsystem());
                 }
