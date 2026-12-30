@@ -86,7 +86,7 @@ public class SystemNativeUtils {
 
     private static native int swapUser0();
 
-    private static native String getCurrentUserProfile0();
+    private static native String getCurrentUser0();
 
     private static native String getCurrentUserHome0();
 
@@ -131,11 +131,11 @@ public class SystemNativeUtils {
      *
      * @return the user profile name, or null if the native library is not loaded or the profile cannot be determined
      */
-    public static String getCurrentUserProfileOrNull() {
+    public static String getCurrentUserOrNull() {
         if (!IS_NATIVE_LOADED) {
             return null;
         }
-        String ret = getCurrentUserProfile0();
+        String ret = getCurrentUser0();
         if (StringUtils.isNonEmpty(ret)) {
             ret = ret.trim();
         }
@@ -195,7 +195,7 @@ public class SystemNativeUtils {
         if (0 != rc) {
             throw new IOException("Unable to swap job user. rc=" + rc);
         }
-        final String userProfile = getCurrentUserProfileOrNull();
+        final String userProfile = getCurrentUserOrNull();
         if (StringUtils.isNonEmpty(userProfile)) {
             System.setProperty("user.name", userProfile);
         }

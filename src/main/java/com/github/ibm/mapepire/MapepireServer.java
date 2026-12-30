@@ -289,7 +289,7 @@ public class MapepireServer {
                 if (args.remove("--traceDs")) {
                     Tracer.getGlobalTracer().setTraceLevel(TraceLevel.DATASTREAM);
                 }
-                final AppLogger logger = AppLogger.getSingleton(args.remove("-v"));
+                final AppLogger logger = AppLogger.getSingleton(isVerbose);
                 logger.printf("Starting daemon...");
                 Tracer.globalInfo("Starting daemon...");
                 DbSocketCreator.enableDaemon();

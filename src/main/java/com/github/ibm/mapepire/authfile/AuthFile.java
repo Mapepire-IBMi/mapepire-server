@@ -54,7 +54,7 @@ public class AuthFile {
             "QUSER_NC", "QWEBADMIN", "QWSERVICE", "QYCMCIMOM", "QYPSJSVR", "QYPUOWN"
         )));
     //@formatter:on
-    
+
     public static synchronized AuthFile getDefault() {
         if (null != s_defaultInstance) {
             return s_defaultInstance;
@@ -143,16 +143,18 @@ public class AuthFile {
         }
         if (SystemConnection.isRunningOnIBMi() && new File("/qsys.lib/qusraie.lib/iprules.file").exists()) {
             // This check is intentionally brutal. If this fails, Mapepire startup will fail, for security reasons
-            Tracer.globalInfo("Attempting to load IP rules from governance table.");
-            final Process p =Runtime.getRuntime().exec(new String[] { "/usr/bin/qsh", "-c", "/usr/bin/db2 -s \"select RULE, FILTER from QUSRAIE.IPRULES order by priority desc\"" });
-            
+            Tracer.globalInfo("Attempting to load IP rules from the governance table.");
+            final Process p =Runtime.getRuntime().exec(new String[] { "/usr/bin/qsh", "-c", "QIBM_USE_DESCRIPTOR_STDIO=Y /usr/bin/db2 -s \"select RULE, FILTER from QUSRAIE.IPRULES order by priority desc\"" }, null, new File("/tmp"));
             boolean hasProcessedSomeOutput = false;
+            final String childEncoding =  System.getProperty("os400.job.file.encoding", "Cp037");
             // qsh will convert the output from the database to the current job CCSID. Easiest way to guess at this is through the "os400.job.file.encoding" property
-            try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream(), System.getProperty("os400.job.file.encoding", "Cp037")))) {
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream(), childEncoding))) {
                 String line = null;
                 int lineNumber = 0;
+                Tracer.globalInfo("gonna read lines");
                 boolean isSkippingHeaderLines = true;
                 while (null != (line = br.readLine())) {
+                    Tracer.globalInfo("line: "+line);
                     hasProcessedSomeOutput = true;
                     lineNumber++;
                     if (isSkippingHeaderLines) {
@@ -174,6 +176,14 @@ public class AuthFile {
                     }
                 }
                 if (isSkippingHeaderLines) {
+                    try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getErrorStream(), childEncoding))) {
+                        Tracer.globalInfo("gonna read error lines");
+                        while (null != (line = br.readLine())) {
+                            Tracer.globalInfo("stderr: " + line);
+                        }
+                    } catch (Exception e) {
+                        Tracer.globalInfo(e);
+                    }
                     // we got to the end without encountering a line starting with '--'.
                     // That means we are processing output in a different CCSID than qsh is returning
                     throw new IOException("Error processing contents of governance table");
