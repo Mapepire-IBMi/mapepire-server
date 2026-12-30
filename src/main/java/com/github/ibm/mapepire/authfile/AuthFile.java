@@ -176,9 +176,9 @@ public class AuthFile {
                     }
                 }
                 if (isSkippingHeaderLines) {
-                    try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getErrorStream(), childEncoding))) {
+                    try (BufferedReader br2 = new BufferedReader(new InputStreamReader(p.getErrorStream(), childEncoding))) {
                         Tracer.globalInfo("gonna read error lines");
-                        while (null != (line = br.readLine())) {
+                        while (null != (line = br2.readLine())) {
                             Tracer.globalInfo("stderr: " + line);
                         }
                     } catch (Exception e) {
