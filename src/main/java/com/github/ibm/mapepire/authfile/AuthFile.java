@@ -151,10 +151,8 @@ public class AuthFile {
             try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream(), childEncoding))) {
                 String line = null;
                 int lineNumber = 0;
-                Tracer.globalInfo("gonna read lines");
                 boolean isSkippingHeaderLines = true;
                 while (null != (line = br.readLine())) {
-                    Tracer.globalInfo("line: "+line);
                     hasProcessedSomeOutput = true;
                     lineNumber++;
                     if (isSkippingHeaderLines) {
@@ -169,7 +167,6 @@ public class AuthFile {
                             break;
                         }
                     }
-                    Tracer.globalInfo("Processing rule from governance table: " + line);
                     final AuthRule rule = parseAuthRuleFromLine(true, lineNumber, line);
                     if (null != rule) {
                         ret.add(rule);
@@ -177,7 +174,6 @@ public class AuthFile {
                 }
                 if (isSkippingHeaderLines) {
                     try (BufferedReader br2 = new BufferedReader(new InputStreamReader(p.getErrorStream(), childEncoding))) {
-                        Tracer.globalInfo("gonna read error lines");
                         while (null != (line = br2.readLine())) {
                             Tracer.globalInfo("stderr: " + line);
                         }
