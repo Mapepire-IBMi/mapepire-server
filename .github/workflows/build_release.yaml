@@ -62,14 +62,12 @@ jobs:
         mv target/mapepire-server-${{ env.project_version }}-jar-with-dependencies.jar staging/opt/mapepire/lib/mapepire/mapepire-server.jar
         mv LICENSE staging/opt/mapepire/lib/mapepire/LICENSE
         mv service-commander-def.yaml staging/opt/mapepire/lib/mapepire/mapepire.yaml
-        mv conf/iprules.conf staging/opt/mapepire/iprules.conf
-        mv conf/iprules-single.conf staging/opt/mapepire/iprules-single.conf
 
     - name: Create distribution .zip, .tar, and move JAR file
       run: |
         pushd staging/opt/mapepire
-        zip -r ../../../mapepire-server-${{ env.project_version }}.zip bin lib iprules.conf iprules-single.conf
-        tar -czf ../../../mapepire-server-${{ env.project_version }}.tar.gz bin lib iprules.conf iprules-single.conf
+        zip -r ../../../mapepire-server-${{ env.project_version }}.zip bin lib
+        tar -czf ../../../mapepire-server-${{ env.project_version }}.tar.gz bin lib
         mv lib/mapepire/mapepire-server.jar ../../../mapepire-server.jar
         popd
 
@@ -103,8 +101,8 @@ jobs:
           --cmd "rm -fr /QOpenSys/etc/sc/services/mapepire.yaml" \
           --cmd "ln -sf /opt/mapepire/release/lib/mapepire/mapepire.yaml /QOpenSys/etc/sc/services/mapepire.yaml" \
           --cmd "mkdir -p /QOpenSys/etc/mapepire" \
-          --cmd "mv -n /opt/mapepire/release/iprules.conf /QOpenSys/etc/mapepire/iprules.conf" \
-          --cmd "mv -n /opt/mapepire/release/iprules-single.conf /QOpenSys/etc/mapepire/iprules-single.conf" \
+          --cmd "[ -f /QOpenSys/etc/mapepire/iprules.conf ] || printf '# Allow connections from all hosts\nallow *@*\n\n# Disable connections for Q* user profiles\ndeny q*@*\n' > /QOpenSys/etc/mapepire/iprules.conf" \
+          --cmd "[ -f /QOpenSys/etc/mapepire/iprules-single.conf ] || printf '# Allow connections from all hosts\nallow *@*\n' > /QOpenSys/etc/mapepire/iprules-single.conf" \
           --cmd "sc -v check mapepire" \
           --cmd "sc -v stop mapepire" \
           --cmd "sc -v start mapepire" \
