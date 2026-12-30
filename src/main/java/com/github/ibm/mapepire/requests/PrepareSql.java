@@ -95,7 +95,7 @@ public class PrepareSql extends BlockRetrievableRequest {
                 columnAttrs.put("label", rsMetaData.getColumnLabel(i));
                 columnAttrs.put("precision", rsMetaData.getPrecision(i));
                 columnAttrs.put("scale", rsMetaData.getScale(i));
-                columnAttrs.put("autoIncrement", rsMetaData.isAutoIncrement(i));
+                columnAttrs.put("autoIncrement", "unknown");
                 columnAttrs.put("nullable", rsMetaData.isNullable(i));
                 columnAttrs.put("readOnly", rsMetaData.isReadOnly(i));
                 columnAttrs.put("writeable", rsMetaData.isWritable(i));
