@@ -5,6 +5,7 @@
 
 const fs = require('fs');
 const { SQLJob } = require('@ibm/mapepire-js');
+const { renderReport } = require('./report');
 
 // The client logs "Error parsing response" for every empty WebSocket message. Count them instead of
 // printing them, so that servers are not penalised for console noise.
@@ -43,6 +44,7 @@ Options
   --rounds <n>             Repeats of every configuration, alternating ports (default 2)
   --no-warmup              Skip the warm-up run
   --json <file>            Also write the aggregated results as JSON
+  --html <file>            Also write a self-contained HTML report (summary tiles, charts, tables)
 
 Environment
   MP_USER, MP_PASS         Credentials (never passed on the command line)
@@ -73,6 +75,7 @@ function parseArgs(argv) {
             case '--rounds': o.rounds = parseInt(next(), 10); break;
             case '--no-warmup': o.warmup = false; break;
             case '--json': o.json = next(); break;
+            case '--html': o.html = next(); break;
             case '-h': case '--help': usage(); break;
             default: usage('unknown option ' + a);
         }
@@ -208,9 +211,17 @@ async function main() {
         }
     }
     console.log('\nEmpty-message parse errors counted (suppressed): ' + parseErrors);
+    const results = {
+        generatedAt: new Date().toISOString(), host: o.host, query: o.query, sql: o.sql, block: o.block, queriesPerLane: o.queries, rounds: o.rounds,
+        expectedRows, bytesPerRow: probe.bytes / Math.max(1, expectedRows), emptyMessages: parseErrors, summary
+    };
     if (o.json) {
-        fs.writeFileSync(o.json, JSON.stringify({ host: o.host, sql: o.sql, block: o.block, queriesPerLane: o.queries, rounds: o.rounds, expectedRows, bytesPerRow: probe.bytes / Math.max(1, expectedRows), summary }, null, 2));
+        fs.writeFileSync(o.json, JSON.stringify(results, null, 2));
         console.log('Wrote ' + o.json);
+    }
+    if (o.html) {
+        fs.writeFileSync(o.html, renderReport(results));
+        console.log('Wrote ' + o.html);
     }
     process.exit(0);
 }
