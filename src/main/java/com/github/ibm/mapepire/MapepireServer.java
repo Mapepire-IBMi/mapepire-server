@@ -241,7 +241,6 @@ public class MapepireServer {
                             final BufferedReader isr = new BufferedReader(new InputStreamReader(pipeIn));
                             String line = null;
                             while (null != (line = isr.readLine())) {
-                                origErr.println(line);
                                 Tracer.getGlobalTracer().logInfo(line);
                             }
                         } catch (final IOException _e) {
