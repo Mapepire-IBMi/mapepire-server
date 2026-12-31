@@ -51,7 +51,7 @@ public class DataStreamProcessor implements Runnable {
     private static final Gson s_gson = new GsonBuilder().serializeNulls().create();
 
     // Java system property that sets the maximum number of threads used to run requests concurrently
-    public static final String THREADPOOL_PROP_MAX_REQUEST_THREADS = "mapepire.requests.maxthreads";
+    private static final String THREADPOOL_PROP_MAX_REQUEST_THREADS = "mapepire.requests.maxthreads";
     private static final int THREADPOOL_DEFAULT_MAX_REQUEST_THREADS = 8000;
     private static final int THREADPOOL_CORE_REQUEST_THREADS = 7;
     private static final int THREADPOOL_REQUEST_QUEUE_CAPACITY = 1000;
