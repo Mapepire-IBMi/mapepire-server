@@ -388,7 +388,6 @@ public class DataStreamProcessor implements Runnable {
                 writer.write('\n');
                 writer.flush();
                 // The data stream is intentionally not traced here; that is best left up to clients.
-                writer.close();
             }
         }
     }
