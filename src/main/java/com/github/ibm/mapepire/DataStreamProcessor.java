@@ -15,6 +15,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
+import com.github.ibm.mapepire.prometheus.MapepireMetrics;
 import com.github.ibm.mapepire.requests.BadReq;
 import com.github.ibm.mapepire.requests.BlockRetrievableRequest;
 import com.github.ibm.mapepire.requests.CloseSqlCursor;
@@ -184,6 +185,15 @@ public class DataStreamProcessor implements Runnable {
         return executor;
     }
 
+    /**
+     * Get the current number of threads in the pool that runs asynchronous requests.
+     *
+     * @return the current pool size, including idle threads
+     */
+    public static int getRequestThreadPoolSize() {
+        return s_requestExecutor.getPoolSize();
+    }
+
     private void dispatch(final ClientRequest _req) {
         dispatch(_req, false);
     }
@@ -245,6 +255,7 @@ public class DataStreamProcessor implements Runnable {
      *            the raw JSON text of the request
      */
     public void run(final String _requestString) {
+        MapepireMetrics.getInstance().recordRequest();
         final JsonElement reqElement;
         final JsonObject reqObj;
         try {

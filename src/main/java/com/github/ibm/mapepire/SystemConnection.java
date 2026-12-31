@@ -17,6 +17,7 @@ import java.util.Set;
 import com.github.ibm.mapepire.authfile.AuthFile;
 import com.github.ibm.mapepire.authfile.AuthRule;
 import com.github.ibm.mapepire.authfile.AuthRule.RuleType;
+import com.github.ibm.mapepire.prometheus.MapepireMetrics;
 import com.github.theprez.jcmdutils.StringUtils;
 import com.ibm.as400.access.AS400;
 import com.ibm.as400.access.AS400JDBCConnection;
@@ -374,8 +375,9 @@ public class SystemConnection {
                 // connecting could only have matched wildcard rules. Re-check against the IBM i user profile that the
                 // principal mapped to, which is only known now that the connection has been made. This can only
                 // tighten the earlier result: a deny refuses the connection, and ALLOWBASICONLY restricts it.
+                final String realUserProfile;
                 try {
-                    final String realUserProfile = getCurrentUserProfile(conn);
+                    realUserProfile = getCurrentUserProfile(conn);
                     final AuthRule realUserAccessRule = AuthFile.getDefault().getAccessRuleAndThrowIfDeny(realUserProfile, m_clientAddress);
                     m_isBasicQueryOnly = m_isBasicQueryOnly || (RuleType.ALLOWBASICONLY == realUserAccessRule.getRuleType());
                     if (m_isBasicQueryOnly) {
@@ -394,6 +396,7 @@ public class SystemConnection {
                     throw _e;
                 }
                 m_conn.setClientInfo(m_clientRegs.getProperties(_applicationName));
+                MapepireMetrics.getInstance().recordSignOn(realUserProfile);
                 return m_conn;
             }
             DriverManager.registerDriver(new AS400JDBCDriver());
@@ -416,6 +419,7 @@ public class SystemConnection {
             }
             m_conn = verifyReadOnlyAtDriver(connection);
             m_conn.setClientInfo(m_clientRegs.getProperties(_applicationName));
+            MapepireMetrics.getInstance().recordSignOn(m_userProfile);
             return m_conn;
 
         } catch (final Exception _e) {
