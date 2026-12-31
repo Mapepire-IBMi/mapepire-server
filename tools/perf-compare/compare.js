@@ -81,7 +81,7 @@ function parseArgs(argv) {
         }
     }
     if (!o.host) { usage('--host is required'); }
-    if (!o.ports || o.ports.length < 2 || o.ports.some(isNaN)) { usage('--ports needs at least two port numbers'); }
+    if (!o.ports || o.ports.length < 1 || o.ports.some(isNaN)) { usage('--ports needs at least one port number'); }
     if (o.labels && o.labels.length !== o.ports.length) { usage('--labels must have one entry per port'); }
     if (!o.labels) { o.labels = o.ports.map(String); }
     if (!process.env.MP_USER || !process.env.MP_PASS) { usage('set MP_USER and MP_PASS in the environment'); }
