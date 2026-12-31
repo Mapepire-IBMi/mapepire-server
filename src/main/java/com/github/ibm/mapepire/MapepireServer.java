@@ -26,6 +26,7 @@ import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
 
+import org.eclipse.jetty.io.ConnectionStatistics;
 import org.eclipse.jetty.security.ConstraintMapping;
 import org.eclipse.jetty.security.ConstraintSecurityHandler;
 import org.eclipse.jetty.server.Server;
@@ -44,6 +45,7 @@ import com.github.ibm.mapepire.certstuff.ServerCertInfo;
 import com.github.ibm.mapepire.http.BlobServlet;
 import com.github.ibm.mapepire.http.Routes;
 import com.github.ibm.mapepire.http.VersionServlet;
+import com.github.ibm.mapepire.prometheus.MapepireMetrics;
 import com.github.ibm.mapepire.prometheus.MetricsServlet;
 import com.github.ibm.mapepire.ws.DbSocketCreator;
 import com.github.theprez.jcmdutils.AppLogger;
@@ -332,6 +334,13 @@ public class MapepireServer {
                     sslContextFactory.setKeyManagerPassword(serverCertInfo.getKeyPass());
                     Tracer.globalInfo("Using key store " + serverCertInfo.getKeyStoreFile().getAbsolutePath());
                     connector = new ServerConnector(s_server, sslContextFactory);
+                }
+
+                if (isPrometheusEnabled()) {
+                    // Tracks connection counts for every connection to this connector, including the HTTP endpoints
+                    final ConnectionStatistics connectionStats = new ConnectionStatistics();
+                    connector.addBean(connectionStats);
+                    MapepireMetrics.getInstance().setConnectionStatistics(connectionStats);
                 }
 
                 s_server.addConnector(connector);

@@ -185,6 +185,15 @@ public class DataStreamProcessor implements Runnable {
         return executor;
     }
 
+    /**
+     * Get the current number of threads in the pool that runs asynchronous requests.
+     *
+     * @return the current pool size, including idle threads
+     */
+    public static int getRequestThreadPoolSize() {
+        return s_requestExecutor.getPoolSize();
+    }
+
     private void dispatch(final ClientRequest _req) {
         dispatch(_req, false);
     }

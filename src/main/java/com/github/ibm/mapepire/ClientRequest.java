@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
+import com.github.ibm.mapepire.prometheus.MapepireMetrics;
 import com.github.theprez.jcmdutils.StringUtils;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -93,6 +94,7 @@ public abstract class ClientRequest implements Runnable {
             getConnection().getTracer().logErr(_e);
             addReplyData("error", "" + getErrorStringFromException(_e));
             addReplyData("success", false);
+            MapepireMetrics.getInstance().recordFailure();
             if(_e instanceof SQLException) {
                 SQLException sqle = (SQLException) _e;
                 addReplyData("sql_state", sqle.getSQLState());
