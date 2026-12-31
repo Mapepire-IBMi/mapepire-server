@@ -71,27 +71,17 @@ jobs:
         mv lib/mapepire/mapepire-server.jar ../../../mapepire-server.jar
         popd
 
-    - name: Create the tag and release
-      uses: softprops/action-gh-release@v3
-      with:
-        tag_name: v${{ env.project_version }}
-        name: v${{ env.project_version }}
-        files: |
-          mapepire-server-${{ env.project_version }}.zip
-          mapepire-server-${{ env.project_version }}.tar.gz
-          mapepire-server.jar
-
     - name: Install NPM Dependencies
       run: npm i -g @ibm/ibmi-ci
 
     - name: Deploy Server to IBM i
-      run: | 
+      run: |
         ici \
           --rcwd "/home/${{ secrets.IBMI_USER }}" \
           --cmd "mkdir -p /opt/download/release" \
           --rcwd "/opt/download/release" \
           --cmd "rm -f mapepire-server-${{ env.project_version }}.zip" \
-          --cmd "wget -O mapepire-server-${{ env.project_version }}.zip https://github.com/Mapepire-IBMi/mapepire-server/releases/latest/download/mapepire-server-${{ env.project_version }}.zip" \
+          --push "mapepire-server-${{ env.project_version }}.zip" \
           --cmd "mkdir -p /opt/mapepire/release" \
           --rcwd "/opt/mapepire/release" \
           --cmd "rm -fr bin lib" \
@@ -111,3 +101,73 @@ jobs:
         IBMI_USER: ${{ secrets.IBMI_USER }}
         IBMI_PASSWORD: ${{ secrets.IBMI_PASSWORD }}
         IBMI_SSH_PORT: ${{ secrets.IBMI_SSH_PORT }}
+
+    - name: Install Performance Test Dependencies
+      working-directory: tools/perf-compare
+      run: npm install
+
+    - name: Performance Test (1 connection x 1 query slots)
+      run: node tools/perf-compare/compare.js --host ${{ secrets.IBMI_HOST }} --ports 8076 --configs 1x1 --html perf-1x1.html
+      env:
+        MP_USER: ${{ secrets.IBMI_USER }}
+        MP_PASS: ${{ secrets.IBMI_PASSWORD }}
+
+    - name: Performance Test (1 connection x 4 query slots)
+      run: node tools/perf-compare/compare.js --host ${{ secrets.IBMI_HOST }} --ports 8076 --configs 1x4 --html perf-1x4.html
+      env:
+        MP_USER: ${{ secrets.IBMI_USER }}
+        MP_PASS: ${{ secrets.IBMI_PASSWORD }}
+
+    - name: Performance Test (4 connections x 1 query slots)
+      run: node tools/perf-compare/compare.js --host ${{ secrets.IBMI_HOST }} --ports 8076 --configs 4x1 --html perf-4x1.html
+      env:
+        MP_USER: ${{ secrets.IBMI_USER }}
+        MP_PASS: ${{ secrets.IBMI_PASSWORD }}
+
+    - name: Performance Test (4 connections x 4 query slots)
+      run: node tools/perf-compare/compare.js --host ${{ secrets.IBMI_HOST }} --ports 8076 --configs 4x4 --html perf-4x4.html
+      env:
+        MP_USER: ${{ secrets.IBMI_USER }}
+        MP_PASS: ${{ secrets.IBMI_PASSWORD }}
+
+    - name: Performance Test (4 connections x 8 query slots)
+      run: node tools/perf-compare/compare.js --host ${{ secrets.IBMI_HOST }} --ports 8076 --configs 4x8 --html perf-4x8.html
+      env:
+        MP_USER: ${{ secrets.IBMI_USER }}
+        MP_PASS: ${{ secrets.IBMI_PASSWORD }}
+
+    - name: Performance Test (16 connections x 1 query slots)
+      run: node tools/perf-compare/compare.js --host ${{ secrets.IBMI_HOST }} --ports 8076 --configs 16x1 --html perf-16x1.html
+      env:
+        MP_USER: ${{ secrets.IBMI_USER }}
+        MP_PASS: ${{ secrets.IBMI_PASSWORD }}
+
+    - name: Performance Test (16 connections x 2 query slots)
+      run: node tools/perf-compare/compare.js --host ${{ secrets.IBMI_HOST }} --ports 8076 --configs 16x2 --html perf-16x2.html
+      env:
+        MP_USER: ${{ secrets.IBMI_USER }}
+        MP_PASS: ${{ secrets.IBMI_PASSWORD }}
+
+    - name: Performance Test (32 connections x 1 query slots)
+      run: node tools/perf-compare/compare.js --host ${{ secrets.IBMI_HOST }} --ports 8076 --configs 32x1 --html perf-32x1.html
+      env:
+        MP_USER: ${{ secrets.IBMI_USER }}
+        MP_PASS: ${{ secrets.IBMI_PASSWORD }}
+
+    - name: Create the tag and release
+      uses: softprops/action-gh-release@v3
+      with:
+        tag_name: v${{ env.project_version }}
+        name: v${{ env.project_version }}
+        files: |
+          mapepire-server-${{ env.project_version }}.zip
+          mapepire-server-${{ env.project_version }}.tar.gz
+          mapepire-server.jar
+          perf-1x1.html
+          perf-1x4.html
+          perf-4x1.html
+          perf-4x4.html
+          perf-4x8.html
+          perf-16x1.html
+          perf-16x2.html
+          perf-32x1.html
