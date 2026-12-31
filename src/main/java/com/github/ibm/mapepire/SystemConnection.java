@@ -50,9 +50,16 @@ public class SystemConnection {
     // connection or to a native ("jdbc:db2:*LOCAL" or "jdbc:default:connection") connection.
     private static final Properties s_defaultJtOpenProperties = new Properties();
     static {
+        // Fetch initial rows with the SELECT execute rather than on a separate round-trip
         s_defaultJtOpenProperties.setProperty("prefetch", "true");
+        // Block records for all cursors unless FOR UPDATE is specified, reducing network round-trips
         s_defaultJtOpenProperties.setProperty("block criteria", "2");
+        // Retrieve large blocks (10 MB vs. the 32 KB default) to speed up large result sets
         s_defaultJtOpenProperties.setProperty("block size", "10000");
+        // Piggyback cursor closes onto the next request instead of paying a synchronous round-trip on close
+        s_defaultJtOpenProperties.setProperty("lazy close", "true");
+        // Disable Nagle's algorithm to avoid delayed-ACK stalls on small request/response round-trips
+        s_defaultJtOpenProperties.setProperty("tcp no delay", "true");
     }
 
     public enum ConnectionMethod {

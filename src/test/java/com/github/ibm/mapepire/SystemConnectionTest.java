@@ -113,10 +113,10 @@ public class SystemConnectionTest {
             assertNotNull(m_connection.reconnect(ConnectionMethod.TCP, JDBC_OPTIONS, "credential regression"));
             assertTrue("JDBC URL should start with the host", m_driver.m_url.startsWith("jdbc:as400:localhost;"));
             assertTrue("JDBC URL should end with the requested options", m_driver.m_url.endsWith(";" + JDBC_OPTIONS));
-            for (final String defaultOption : new String[] { "prefetch=true", "block criteria=2", "block size=10000" }) {
+            for (final String defaultOption : new String[] { "prefetch=true", "block criteria=2", "block size=10000", "lazy close=true", "tcp no delay=true" }) {
                 assertTrue("JDBC URL should contain the default option " + defaultOption, m_driver.m_url.contains(";" + defaultOption + ";"));
             }
-            assertEquals("JDBC URL should contain only the host, the three default options and the requested options", "jdbc:as400:localhost;".length() + "prefetch=true;block criteria=2;block size=10000;".length() + JDBC_OPTIONS.length(), m_driver.m_url.length());
+            assertEquals("JDBC URL should contain only the host, the five default options and the requested options", "jdbc:as400:localhost;".length() + "prefetch=true;block criteria=2;block size=10000;lazy close=true;tcp no delay=true;".length() + JDBC_OPTIONS.length(), m_driver.m_url.length());
             assertEquals("TESTUSER", m_driver.m_credentials.getProperty("user"));
             assertTrue("JDBC must receive the original password", m_password.equals(m_driver.m_credentials.getProperty("password")));
             assertEquals("system", m_driver.m_parsedOptions.getProperty("naming"));
@@ -143,10 +143,10 @@ public class SystemConnectionTest {
             assertTrue("JDBC URL should start with the host", m_driver.m_url.startsWith("jdbc:as400:localhost;"));
             assertFalse("JDBC URL must not contain the text null: " + m_driver.m_url, m_driver.m_url.contains("null"));
             assertFalse("JDBC URL must not end with a semicolon: " + m_driver.m_url, m_driver.m_url.endsWith(";"));
-            for (final String defaultOption : new String[] { "prefetch=true", "block criteria=2", "block size=10000" }) {
+            for (final String defaultOption : new String[] { "prefetch=true", "block criteria=2", "block size=10000", "lazy close=true", "tcp no delay=true" }) {
                 assertTrue("JDBC URL should contain the default option " + defaultOption, m_driver.m_url.contains(defaultOption));
             }
-            assertEquals("JDBC URL should contain only the host and the three default options", "jdbc:as400:localhost;".length() + "prefetch=true;block criteria=2;block size=10000".length(), m_driver.m_url.length());
+            assertEquals("JDBC URL should contain only the host and the five default options", "jdbc:as400:localhost;".length() + "prefetch=true;block criteria=2;block size=10000;lazy close=true;tcp no delay=true".length(), m_driver.m_url.length());
         }
     }
 
