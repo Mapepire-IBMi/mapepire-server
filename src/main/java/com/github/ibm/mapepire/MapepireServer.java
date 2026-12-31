@@ -44,6 +44,7 @@ import com.github.ibm.mapepire.certstuff.ServerCertInfo;
 import com.github.ibm.mapepire.http.BlobServlet;
 import com.github.ibm.mapepire.http.Routes;
 import com.github.ibm.mapepire.http.VersionServlet;
+import com.github.ibm.mapepire.prometheus.MetricsServlet;
 import com.github.ibm.mapepire.ws.DbSocketCreator;
 import com.github.theprez.jcmdutils.AppLogger;
 import com.github.theprez.jcmdutils.StringUtils;
@@ -76,8 +77,12 @@ public class MapepireServer {
     private static final long HEARTBEAT_INTERVAL_MILLIS = resolveHeartbeatIntervalMillis();
     private static final long HEARTBEAT_TIMEOUT_MILLIS = resolveHeartbeatTimeoutMillis();
 
+    // Environment variable that, when set to "true", enables the Prometheus metrics endpoint (as does the --prometheus argument)
+    private static final String ENV_PROMETHEUS = "MAPEPIRE_PROMETHEUS";
+
     private static volatile boolean s_isSingleMode = false;
     private static volatile boolean s_isBasicQueryOnly = Boolean.getBoolean("mapepire.basiconly");
+    private static volatile boolean s_isPrometheusEnabled = "true".equalsIgnoreCase(System.getenv(ENV_PROMETHEUS));
 
     /**
      * Get how long a WebSocket connection may sit idle before the server closes it.
@@ -186,6 +191,16 @@ public class MapepireServer {
     }
 
     /**
+     * Determine whether Prometheus metrics are enabled, either by the {@code --prometheus} argument or by setting
+     * the {@code MAPEPIRE_PROMETHEUS} environment variable to {@code true}.
+     *
+     * @return {@code true} if metrics are collected and the metrics endpoint is served
+     */
+    public static boolean isPrometheusEnabled() {
+        return s_isPrometheusEnabled;
+    }
+
+    /**
      * Entry point for the Mapepire server.
      * <p>
      * With {@code --single}, a single connection is served over standard input and output. Otherwise the server
@@ -207,6 +222,9 @@ public class MapepireServer {
         }
         if (args.remove("--bqo") || args.remove("-bqo") || args.remove("--basic-queries-only") || args.remove("--basic-only")) {
             s_isBasicQueryOnly = true;
+        }
+        if (args.remove("--prometheus")) {
+            s_isPrometheusEnabled = true;
         }
         final boolean isVerbose = args.remove("-v") || args.remove("--verbose");
         if (isVerbose) {
@@ -324,6 +342,9 @@ public class MapepireServer {
                 context.setContextPath("/");
                 context.addServlet(new ServletHolder(VersionServlet.class), Routes.VERSION);
                 context.addServlet(new ServletHolder(BlobServlet.class), Routes.BLOB);
+                if (isPrometheusEnabled()) {
+                    context.addServlet(new ServletHolder(MetricsServlet.class), Routes.METRICS);
+                }
 
                 final Constraint constraint = new Constraint();
                 constraint.setName("Disable TRACE");
