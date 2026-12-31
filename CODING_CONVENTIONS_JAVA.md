@@ -165,6 +165,30 @@ if (null != rule) ret.add(rule);
 The reason is defensive: braceless bodies are where a later "just add one more line" edit silently
 changes the control flow. Requiring braces removes the whole class of bug.
 
+### 2.5 Align grouped member variables
+
+**Logically-grouped member variables that are declared with no blank lines or comment lines between them
+must be aligned vertically, so that the variable names start in the same column.** Pad the type with spaces
+(never tabs, §2.1) so every name in the group lines up with the longest type in that group.
+
+```java
+// Correct
+private static final String THREADPOOL_PROP_MAX_REQUEST_THREADS = "mapepire.requests.maxthreads";
+private static final int    THREADPOOL_DEFAULT_MAX_REQUEST_THREADS = 8000;
+private static final int    THREADPOOL_CORE_REQUEST_THREADS = 7;
+private static final int    THREADPOOL_REQUEST_QUEUE_CAPACITY = 1000;
+private static final long   THREADPOOL_REQUEST_THREAD_IDLE_TIMEOUT_MINUTES = 1;
+private static final int    THREADPOOL_MAX_REQUEST_THREADS = resolveMaxRequestThreads();
+
+// WRONG - names are not aligned
+private static final String THREADPOOL_PROP_MAX_REQUEST_THREADS = "mapepire.requests.maxthreads";
+private static final int THREADPOOL_DEFAULT_MAX_REQUEST_THREADS = 8000;
+private static final long THREADPOOL_REQUEST_THREAD_IDLE_TIMEOUT_MINUTES = 1;
+```
+
+A blank line or a comment line starts a new group, and each group is aligned independently of the others.
+Only the name column is aligned; do not pad before the `=` sign.
+
 ---
 
 ## 3. Naming
