@@ -100,7 +100,7 @@ public class DataStreamProcessor implements Runnable {
     // 8. Ordering. The pool does not order requests across threads. Requests from one
     // connection may run concurrently and may finish in any order, exactly as they did when each request
     // had a thread of its own. Responses are still written one at a time per connection; see
-    // sendResponse(). Threads are non-daemon, as before.
+    // sendResponse(). Threads are daemon threads, so they never keep the JVM from exiting.
     private static final ThreadPoolExecutor s_requestExecutor = createRequestExecutor();
 
     private final SystemConnection m_conn;
@@ -174,7 +174,9 @@ public class DataStreamProcessor implements Runnable {
         final ThreadFactory threadFactory = new ThreadFactory() {
             @Override
             public Thread newThread(final Runnable _task) {
-                return new Thread(_task, "WebSocket-" + s_requestThreadCounter.incrementAndGet());
+                final Thread thread = new Thread(_task, "WebSocket-" + s_requestThreadCounter.incrementAndGet());
+                thread.setDaemon(true);
+                return thread;
             }
         };
         final ThreadPoolExecutor executor = new ThreadPoolExecutor(Math.min(_coreThreads, _maxThreads), _maxThreads, _idleTimeoutMillis, TimeUnit.MILLISECONDS, queue, threadFactory, new ThreadPoolExecutor.CallerRunsPolicy());
