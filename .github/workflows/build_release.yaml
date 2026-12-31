@@ -165,6 +165,12 @@ jobs:
         MP_USER: ${{ secrets.IBMI_USER }}
         MP_PASS: ${{ secrets.IBMI_PASSWORD }}
 
+    - name: Upload performance reports as artifacts
+      uses: actions/upload-artifact@v7
+      with:
+        name: performance-reports
+        path: perf-*.html
+
     - name: Attach performance reports to release
       uses: softprops/action-gh-release@v3
       with:
