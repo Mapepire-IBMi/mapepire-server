@@ -46,7 +46,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 public class DataStreamProcessor implements Runnable {
-    private static final int REPLY_BUFFER_SIZE = 64 * 1024;
+    private static final int REPLY_BUFFER_SIZE = 8 * 1024;
 
     private static final Gson s_gson = new GsonBuilder().serializeNulls().create();
 
@@ -384,10 +384,11 @@ public class DataStreamProcessor implements Runnable {
         synchronized (m_out) {
             try {
                 s_gson.toJson(_data, writer);
-                writer.write('\n');
             } finally {
-                // TODO: determine how to handle tracing this data stream, if at all. Probably best left up to clients anyway
+                writer.write('\n');
                 writer.flush();
+                // The data stream is intentionally not traced here; that is best left up to clients.
+                writer.close();
             }
         }
     }
