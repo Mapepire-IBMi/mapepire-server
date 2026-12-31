@@ -7,6 +7,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.PrintWriter;
 import java.io.UnsupportedEncodingException;
+import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -44,11 +45,17 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
+import com.google.gson.JsonSerializer;
+import com.google.gson.internal.LazilyParsedNumber;
 
 public class DataStreamProcessor implements Runnable {
     private static final int REPLY_BUFFER_SIZE = 8 * 1024;
 
-    private static final Gson s_gson = new GsonBuilder().serializeNulls().create();
+    // Largest scale of a Db2 DECIMAL. DECFLOAT values can have a scale in the thousands, which would make a very long plain number.
+    private static final int MAX_DECIMAL_SCALE = 63;
+
+    private static final Gson s_gson = new GsonBuilder().serializeNulls().registerTypeAdapter(BigDecimal.class, (JsonSerializer<BigDecimal>) (_value, _type, _context) -> toJsonNumber(_value)).create();
 
     // Java system property that sets the maximum number of threads used to run requests concurrently
     private static final String THREADPOOL_PROP_MAX_REQUEST_THREADS = "mapepire.requests.maxthreads";
@@ -115,6 +122,11 @@ public class DataStreamProcessor implements Runnable {
         m_out = _out;
         m_conn = _conn;
         m_isTestMode = _isTestMode;
+    }
+
+    private static JsonPrimitive toJsonNumber(final BigDecimal _value) {
+        final boolean isPlain = 0 <= _value.scale() && MAX_DECIMAL_SCALE >= _value.scale();
+        return new JsonPrimitive(isPlain ? new LazilyParsedNumber(_value.toPlainString()) : _value);
     }
 
     /**
