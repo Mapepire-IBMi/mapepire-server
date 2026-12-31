@@ -15,12 +15,20 @@ import com.github.ibm.mapepire.MapepireServer;
  * authorization header. Also holds the process-wide database host, server port and daemon-mode settings.
  */
 public class DbSocketCreator implements WebSocketCreator {
-    private static boolean s_isDaemon = false;
     private static String  s_host = "localhost";
+    private static boolean s_isDaemon = false;
     private static int     s_port = MapepireServer.isBasicQueryOnly() ? 8077 : 8076;
 
     public static void enableDaemon() {
         s_isDaemon = true;
+    }
+
+    public static String getHost() {
+        return s_host;
+    }
+
+    public static int getPort() {
+        return s_port;
     }
 
     public static boolean isDaemon() {
@@ -31,16 +39,8 @@ public class DbSocketCreator implements WebSocketCreator {
         s_host = _host;
     }
 
-    public static String getHost() {
-        return s_host;
-    }
-
     public static void setServerPort(final int _port) {
         s_port = _port;
-    }
-
-    public static int getPort() {
-        return s_port;
     }
 
     /**

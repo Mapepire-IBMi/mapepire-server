@@ -38,10 +38,6 @@ import com.github.ibm.mapepire.Tracer;
  */
 public class DbWebsocketClient extends WebSocketAdapter implements WebSocketPingPongListener {
 
-    private final CountDownLatch      m_closureLatch = new CountDownLatch(1);
-    private final DataStreamProcessor m_io;
-    private final Tracer              m_tracer;
-
     /** Shared scheduler for all heartbeat tasks (daemon threads, so they don't prevent JVM exit). */
     private static final ScheduledExecutorService s_heartbeatScheduler = Executors.newScheduledThreadPool(1, _runnable -> {
         final Thread thread = new Thread(_runnable, "MapepireHeartbeat");
@@ -49,14 +45,20 @@ public class DbWebsocketClient extends WebSocketAdapter implements WebSocketPing
         return thread;
     });
 
-    /** Timestamp (ms) of the last pong frame received from this client. Initialised to "now" on connect. */
-    private final AtomicLong m_lastPongReceivedAt = new AtomicLong(0);
-
     /** Set to true once the connection is being torn down, to suppress redundant close attempts. */
     private final AtomicBoolean m_closing = new AtomicBoolean(false);
 
+    private final CountDownLatch m_closureLatch = new CountDownLatch(1);
+
     /** The periodic heartbeat task for this connection, cancelled on close. */
     private ScheduledFuture<?> m_heartbeatTask;
+
+    private final DataStreamProcessor m_io;
+
+    /** Timestamp (ms) of the last pong frame received from this client. Initialised to "now" on connect. */
+    private final AtomicLong m_lastPongReceivedAt = new AtomicLong(0);
+
+    private final Tracer m_tracer;
 
     /**
      * Create the endpoint for a newly authenticated client, including its database connection and per-connection
@@ -92,41 +94,78 @@ public class DbWebsocketClient extends WebSocketAdapter implements WebSocketPing
     }
 
     /**
-     * Record the new session, apply the idle timeout and, if enabled, start the heartbeat for this connection.
+     * Build the data stream processor that reads requests handed to it by {@link #onWebSocketText(String)} and writes
+     * replies to the given endpoint. By default replies are sent with a {@link WsPrintWriter}; setting the system
+     * property <code>mapepire.debug.oldwsimpl</code> selects the previous implementation instead.
      *
-     * @param _sess
-     *            the newly connected session
+     * @param _endpoint
+     *            the endpoint that replies are sent to
+     * @param _conn
+     *            the database connection the processor runs requests against
+     * @return the new data stream processor
+     * @throws UnsupportedEncodingException
+     *             if the UTF-8 encoding is not available
      */
-    @Override
-    public void onWebSocketConnect(final Session _sess) {
-        super.onWebSocketConnect(_sess);
-        _sess.setIdleTimeout(MapepireServer.getWsIdleTimeoutMillis());
-        m_tracer.logInfo("Socket Connected: " + _sess + " [Connection ID: " + m_tracer.getConnectionId() + "]");
+    private static DataStreamProcessor getDataStream(final DbWebsocketClient _endpoint, final SystemConnection _conn) throws UnsupportedEncodingException {
 
-        // Treat the moment of connect as the first implicit pong so that the first heartbeat
-        // check does not immediately evict a freshly connected client.
-        m_lastPongReceivedAt.set(System.currentTimeMillis());
+        final InputStream in = new ByteArrayInputStream(new byte[0]);
+        // retaining the old implementation hiddenly, as I have plenty of uncertainty that the
+        // major change will break something.
+        if (Boolean.getBoolean("mapepire.debug.oldwsimpl")) {
 
-        final long intervalMs = MapepireServer.getHeartbeatIntervalMillis();
-        if (intervalMs > 0) {
-            m_heartbeatTask = s_heartbeatScheduler.scheduleAtFixedRate(this::runHeartbeat, intervalMs, intervalMs, TimeUnit.MILLISECONDS);
+            final OutputStream outStream = new OutputStream() {
+                private final ByteArrayOutputStream m_payload = new ByteArrayOutputStream();
+
+                /**
+                 * Send everything written so far as one text message, terminated by a newline, and reset the buffer.
+                 *
+                 * @throws IOException
+                 *             if the buffered bytes cannot be decoded
+                 */
+                @Override
+                public synchronized void flush() throws IOException {
+                    if (null != _endpoint.getRemote()) {
+                        if (0 != m_payload.size()) {
+                            final String message = m_payload.toString("UTF-8") + "\n";
+                            try {
+                                _endpoint.getRemote().sendString(message);
+                            } catch (final WebSocketException _e) {
+                                _endpoint.m_tracer.logErr("Could not send message on connection " + _endpoint.m_tracer.getConnectionId() + ": " + _e.getMessage());
+                            }
+                        }
+                    }
+                    m_payload.reset();
+                }
+
+                public byte[] getBytes() {
+                    return m_payload.toByteArray();
+                }
+
+                @Override
+                public synchronized void write(final int _b) {
+                    m_payload.write((byte) _b);
+                }
+
+                @Override
+                public synchronized void write(final byte[] _b, final int _off, final int _len) {
+                    m_payload.write(_b, _off, _len);
+                }
+            };
+            final PrintStream out = new PrintStream(outStream);
+            final PrintWriter pw = new PrintWriter(new OutputStreamWriter(out, StandardCharsets.UTF_8));
+            return new DataStreamProcessor(in, pw, _conn, false);
         }
+
+        final WsPrintWriter pw2 = new WsPrintWriter(_endpoint);
+        return new DataStreamProcessor(in, pw2, _conn, false);
     }
 
-    @Override
-    public void onWebSocketPing(final ByteBuffer _payload) {
-        // Server-initiated pings only; nothing to do here.
+    private static void logSendFailure(final DbWebsocketClient _endpoint, final WebSocketException _e) {
+        _endpoint.m_tracer.logErr("Could not send message on connection " + _endpoint.m_tracer.getConnectionId() + ": " + _e.getMessage());
     }
 
-    @Override
-    public void onWebSocketPong(final ByteBuffer _payload) {
-        m_lastPongReceivedAt.set(System.currentTimeMillis());
-    }
-
-    @Override
-    public void onWebSocketText(final String _message) {
-        super.onWebSocketText(_message);
-        m_io.run(_message);
+    public void awaitClosure() throws InterruptedException {
+        m_closureLatch.await();
     }
 
     /**
@@ -150,6 +189,28 @@ public class DbWebsocketClient extends WebSocketAdapter implements WebSocketPing
     }
 
     /**
+     * Record the new session, apply the idle timeout and, if enabled, start the heartbeat for this connection.
+     *
+     * @param _sess
+     *            the newly connected session
+     */
+    @Override
+    public void onWebSocketConnect(final Session _sess) {
+        super.onWebSocketConnect(_sess);
+        _sess.setIdleTimeout(MapepireServer.getWsIdleTimeoutMillis());
+        m_tracer.logInfo("Socket Connected: " + _sess + " [Connection ID: " + m_tracer.getConnectionId() + "]");
+
+        // Treat the moment of connect as the first implicit pong so that the first heartbeat
+        // check does not immediately evict a freshly connected client.
+        m_lastPongReceivedAt.set(System.currentTimeMillis());
+
+        final long intervalMs = MapepireServer.getHeartbeatIntervalMillis();
+        if (intervalMs > 0) {
+            m_heartbeatTask = s_heartbeatScheduler.scheduleAtFixedRate(this::runHeartbeat, intervalMs, intervalMs, TimeUnit.MILLISECONDS);
+        }
+    }
+
+    /**
      * Stop the heartbeat, end the data stream processor and record the error in the per-connection trace.
      *
      * @param _cause
@@ -165,13 +226,32 @@ public class DbWebsocketClient extends WebSocketAdapter implements WebSocketPing
         m_tracer.logErr(_cause);
     }
 
-    public void awaitClosure() throws InterruptedException {
-        m_closureLatch.await();
+    @Override
+    public void onWebSocketPing(final ByteBuffer _payload) {
+        // Server-initiated pings only; nothing to do here.
+    }
+
+    @Override
+    public void onWebSocketPong(final ByteBuffer _payload) {
+        m_lastPongReceivedAt.set(System.currentTimeMillis());
+    }
+
+    @Override
+    public void onWebSocketText(final String _message) {
+        super.onWebSocketText(_message);
+        m_io.run(_message);
     }
 
     // ---------------------------------------------------------------------------
     // Heartbeat helpers
     // ---------------------------------------------------------------------------
+
+    private void cancelHeartbeat() {
+        final ScheduledFuture<?> task = m_heartbeatTask;
+        if (null != task) {
+            task.cancel(false);
+        }
+    }
 
     /**
      * Called periodically by the scheduler. Sends a WS ping frame and checks
@@ -209,84 +289,6 @@ public class DbWebsocketClient extends WebSocketAdapter implements WebSocketPing
         }
     }
 
-    private void cancelHeartbeat() {
-        final ScheduledFuture<?> task = m_heartbeatTask;
-        if (null != task) {
-            task.cancel(false);
-        }
-    }
-
-    /**
-     * Build the data stream processor that reads requests handed to it by {@link #onWebSocketText(String)} and writes
-     * replies to the given endpoint. By default replies are sent with a {@link WsPrintWriter}; setting the system
-     * property <code>mapepire.debug.oldwsimpl</code> selects the previous implementation instead.
-     *
-     * @param _endpoint
-     *            the endpoint that replies are sent to
-     * @param _conn
-     *            the database connection the processor runs requests against
-     * @return the new data stream processor
-     * @throws UnsupportedEncodingException
-     *             if the UTF-8 encoding is not available
-     */
-    private static DataStreamProcessor getDataStream(final DbWebsocketClient _endpoint, final SystemConnection _conn) throws UnsupportedEncodingException {
-
-        final InputStream in = new ByteArrayInputStream(new byte[0]);
-        // retaining the old implementation hiddenly, as I have plenty of uncertainty that the
-        // major change will break something.
-        if (Boolean.getBoolean("mapepire.debug.oldwsimpl")) {
-
-            final OutputStream outStream = new OutputStream() {
-                private final ByteArrayOutputStream m_payload = new ByteArrayOutputStream();
-
-                @Override
-                public synchronized void write(final int _b) {
-                    m_payload.write((byte) _b);
-                }
-
-                @Override
-                public synchronized void write(final byte[] _b, final int _off, final int _len) {
-                    m_payload.write(_b, _off, _len);
-                }
-
-                public byte[] getBytes() {
-                    return m_payload.toByteArray();
-                }
-
-                /**
-                 * Send everything written so far as one text message, terminated by a newline, and reset the buffer.
-                 *
-                 * @throws IOException
-                 *             if the buffered bytes cannot be decoded
-                 */
-                @Override
-                public synchronized void flush() throws IOException {
-                    if (null != _endpoint.getRemote()) {
-                        if (0 != m_payload.size()) {
-                            final String message = m_payload.toString("UTF-8") + "\n";
-                            try {
-                                _endpoint.getRemote().sendString(message);
-                            } catch (final WebSocketException _e) {
-                                _endpoint.m_tracer.logErr("Could not send message on connection " + _endpoint.m_tracer.getConnectionId() + ": " + _e.getMessage());
-                            }
-                        }
-                    }
-                    m_payload.reset();
-                }
-            };
-            final PrintStream out = new PrintStream(outStream);
-            final PrintWriter pw = new PrintWriter(new OutputStreamWriter(out, StandardCharsets.UTF_8));
-            return new DataStreamProcessor(in, pw, _conn, false);
-        }
-
-        final WsPrintWriter pw2 = new WsPrintWriter(_endpoint);
-        return new DataStreamProcessor(in, pw2, _conn, false);
-    }
-
-    private static void logSendFailure(final DbWebsocketClient _endpoint, final WebSocketException _e) {
-        _endpoint.m_tracer.logErr("Could not send message on connection " + _endpoint.m_tracer.getConnectionId() + ": " + _e.getMessage());
-    }
-
     private static class WsPrintWriter extends PrintWriter {
 
         /**
@@ -301,6 +303,34 @@ public class DbWebsocketClient extends WebSocketAdapter implements WebSocketPing
 
                 // Whether a message has been started but not yet ended. Only touched while holding this writer's lock
                 private boolean m_isMessageOpen = false;
+
+                @Override
+                public void close() throws IOException {
+                    flush();
+                }
+
+                /**
+                 * End the current message if one is still open, then flush the remote endpoint.
+                 *
+                 * @throws IOException
+                 *             never thrown here; send failures are logged
+                 */
+                @Override
+                public void flush() throws IOException {
+                    final RemoteEndpoint remote = _endpoint.getRemote();
+                    if (null != remote) {
+                        try {
+                            // A write that ended in a newline has already ended the message; ending it again would send a second, empty one
+                            if (m_isMessageOpen) {
+                                remote.sendPartialString("\n", true);
+                                m_isMessageOpen = false;
+                            }
+                            remote.flush();
+                        } catch (final WebSocketException _e) {
+                            logSendFailure(_endpoint, _e);
+                        }
+                    }
+                }
 
                 /**
                  * Send the characters as one frame of the current message. The frame is the last of its message if it
@@ -327,34 +357,6 @@ public class DbWebsocketClient extends WebSocketAdapter implements WebSocketPing
                             logSendFailure(_endpoint, _e);
                         }
                     }
-                }
-
-                /**
-                 * End the current message if one is still open, then flush the remote endpoint.
-                 *
-                 * @throws IOException
-                 *             never thrown here; send failures are logged
-                 */
-                @Override
-                public void flush() throws IOException {
-                    final RemoteEndpoint remote = _endpoint.getRemote();
-                    if (null != remote) {
-                        try {
-                            // A write that ended in a newline has already ended the message; ending it again would send a second, empty one
-                            if (m_isMessageOpen) {
-                                remote.sendPartialString("\n", true);
-                                m_isMessageOpen = false;
-                            }
-                            remote.flush();
-                        } catch (final WebSocketException _e) {
-                            logSendFailure(_endpoint, _e);
-                        }
-                    }
-                }
-
-                @Override
-                public void close() throws IOException {
-                    flush();
                 }
 
             });
